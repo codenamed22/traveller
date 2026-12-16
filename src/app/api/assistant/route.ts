@@ -1,4 +1,4 @@
-import { convertToModelMessages, createUIMessageStreamResponse, isStepCount, streamText, toUIMessageStream, tool, validateUIMessages, type UIMessage } from "ai";
+import { APICallError, convertToModelMessages, createUIMessageStreamResponse, isStepCount, streamText, toUIMessageStream, tool, validateUIMessages, type UIMessage } from "ai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { Temporal } from "@js-temporal/polyfill";
 import { z } from "zod";
@@ -43,15 +43,41 @@ const instructions = `You are the trip assistant inside Traveller, a trip-planni
 - A train, flight or coach between two cities in the trip goes with the departure from the city being left. If that city has no departure yet, add it with update_transfer (by, time, station, reference), but only when the ticket's date is that city's last day (first day for an arrival); otherwise say the dates differ. If a ticket matches nothing in the trip, say so and offer to add the place instead of attaching it.
 - Never copy booking codes, passenger names, seats, barcodes or payment details into notes or references; a reference is only a flight or train number.`;
 
-// A reply stopped mid tool call leaves an unfinished part; the model only needs finished ones. Page images of attached
-// files go only with the newest message; earlier files are kept as their text.
-function finishedParts(message: unknown, newest: boolean) {
+// What the model needs of a message in the chat. A reply stopped mid tool call leaves an unfinished part; only finished
+// ones go. Page images of attached files go only with the newest message; earlier files are kept as their text. Earlier
+// replies go without their reasoning and provider details: those are signed for the model that wrote them and are only
+// checked within one answer, and the other model rejects them after a switch between Quick and Thorough.
+function historyMessage(message: unknown, newest: boolean) {
   if (!message || typeof message !== "object" || !Array.isArray((message as { parts?: unknown }).parts)) return message;
-  const parts = (message as { parts: { type?: unknown; state?: unknown }[] }).parts.filter((part) => typeof part?.type !== "string"
-    || (part.type === "file" ? newest : !part.type.startsWith("tool-") || part.state === "output-available" || part.state === "output-error"));
+  const parts = (message as { parts: unknown[] }).parts.flatMap((part) => {
+    if (!part || typeof part !== "object" || typeof (part as { type?: unknown }).type !== "string") return [part];
+    const { type, state } = part as { type: string; state?: unknown };
+    if (type === "reasoning" || (type === "file" && !newest)) return [];
+    if (type.startsWith("tool-") && state !== "output-available" && state !== "output-error") return [];
+    const kept: Record<string, unknown> = { ...part };
+    delete kept.providerMetadata; delete kept.callProviderMetadata; delete kept.resultProviderMetadata;
+    return [kept];
+  });
   return { ...message, parts };
 }
 const imageUrl = new RegExp(`^data:(${attachmentImageTypes.join("|")});base64,[A-Za-z0-9+/]+={0,2}$`);
+
+// Why an answer failed: the error's name, the agent's status code and its message, for the log; never the request.
+function failure(error: unknown) {
+  const shaped = error && typeof error === "object" ? error as { name?: unknown; code?: unknown; message?: unknown } : {};
+  const status = APICallError.isInstance(error) ? error.statusCode : Number(shaped.code) || undefined;
+  return { name: typeof shaped.name === "string" ? shaped.name : typeof error, status, message: typeof shaped.message === "string" ? shaped.message.slice(0, 300) : "" };
+}
+// What the traveller sees, as the JSON error body the chat reads.
+function failureText(error: unknown) {
+  const { name, status } = failure(error);
+  const text = name === "TimeoutError" || name === "AbortError" || status === 408 || status === 504 || status === 524 ? "The assistant took too long. Try again."
+    : status === 402 ? "The agent's account is out of credit."
+    : status === 429 ? "The agent is busy. Try again in a minute."
+    : status === 401 || status === 403 ? "The agent refused the app's key."
+    : `The assistant couldn't finish${status ? ` (error ${status})` : ""}. Try again.`;
+  return JSON.stringify({ error: text });
+}
 
 export async function POST(request: Request) {
   try {
@@ -103,7 +129,7 @@ export async function POST(request: Request) {
     let messages: UIMessage[];
     let history: Awaited<ReturnType<typeof convertToModelMessages>>;
     try {
-      messages = await validateUIMessages({ messages: input.messages.map((message, index) => finishedParts(message, index === input.messages.length - 1)), tools, dataSchemas: { attachment: attachmentSchema } });
+      messages = await validateUIMessages({ messages: input.messages.map((message, index) => historyMessage(message, index === input.messages.length - 1)), tools, dataSchemas: { attachment: attachmentSchema } });
       history = await convertToModelMessages(messages.slice(-24), { tools, convertDataPart: (part) => isAttachmentPart(part) ? { type: "text", text: attachmentText(part.data) } : undefined });
     } catch { throw new HttpError(400, "The conversation could not be read. Start a new chat."); }
     // Files attached anywhere in the chat, which attach_ticket can keep with a booking.
@@ -134,11 +160,11 @@ export async function POST(request: Request) {
         ...history,
       ],
       tools, stopWhen: isStepCount(6), maxOutputTokens: thorough ? 4000 : 1500, maxRetries: 0, abortSignal: AbortSignal.timeout(thorough ? 55_000 : 45_000),
-      onError: ({ error }) => console.error("Traveller assistant failed", error instanceof Error ? error.name : "UnknownError"),
+      onError: ({ error }) => { const { name, status, message } = failure(error); console.error("Traveller assistant failed", name, status ?? "-", message); },
     });
     return createUIMessageStreamResponse({
       headers: { "Cache-Control": "no-store" },
-      stream: toUIMessageStream({ stream: result.stream, tools, onError: () => "The assistant couldn't finish. Try again." }),
+      stream: toUIMessageStream({ stream: result.stream, tools, onError: failureText }),
     });
   } catch (error) { return apiError(error); }
 }

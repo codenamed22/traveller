@@ -7,7 +7,7 @@ import type { ProposalOutput } from "@/lib/assistant-ops";
 import type { Journey } from "@/lib/journey";
 import { newStop, newTrip } from "@/lib/trip";
 import { eurostarPass, zipFile } from "@/lib/zip-fixture";
-import { Assistant, AssistantMessages, type AssistantHandle, type CardState, type ChatFile } from "./Assistant";
+import { Assistant, AssistantMessages, errorText, type AssistantHandle, type CardState, type ChatFile } from "./Assistant";
 
 // Reading a PDF or photo needs a canvas; here the file's text and page images are given.
 const readDocument = vi.hoisted(() => vi.fn());
@@ -273,6 +273,21 @@ describe("trip assistant panel", () => {
     await settle();
     expect(container.querySelector("[role=alert]")?.textContent).toContain("The daily service limit has been reached");
     expect(button("Try again")).toBeTruthy();
+  });
+
+  it("shows the reason a reply stopped partway, and what the platform's plain errors mean", async () => {
+    stored["traveller.assistant.consent"] = "2";
+    const failed = ['data: {"type":"start"}', `data: ${JSON.stringify({ type: "error", errorText: JSON.stringify({ error: "The agent's account is out of credit." }) })}`, "data: [DONE]"].join("\n\n") + "\n\n";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(failed, { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } })));
+    await renderAssistant();
+    await click(button("Open trip assistant"));
+    await click(button("What could I still fit in?"));
+    await settle();
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("The agent's account is out of credit.");
+    expect(errorText(new Error("An error occurred with your deployment\n\nFUNCTION_INVOCATION_TIMEOUT\n\niad1::abc"))).toBe("The assistant took too long. Try again.");
+    expect(errorText(new Error("Request Entity Too Large\n\nFUNCTION_PAYLOAD_TOO_LARGE"))).toBe("The chat is too long to send. Start a new chat.");
+    expect(errorText(new TypeError("Load failed"))).toBe("Couldn't reach the assistant. Check your connection.");
+    expect(errorText(new Error("Something else"))).toBe("The assistant couldn't answer. Try again.");
   });
 });
 

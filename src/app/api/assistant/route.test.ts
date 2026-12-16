@@ -115,6 +115,38 @@ describe("trip assistant API", () => {
     expect(output.warnings).toContain("Confirm Invented on the map before planning.");
   });
 
+  it("sends earlier replies without the reasoning and details signed for the model that wrote them", async () => {
+    mocks.fetch.mockResolvedValueOnce(reply("Day 3 works."));
+    const signed = { openrouter: { reasoning_details: [{ type: "reasoning.encrypted", data: "signed-by-the-other-model", format: "google-gemini-v1" }] } };
+    const earlier = { id: "a1", role: "assistant", parts: [
+      { type: "step-start" },
+      { type: "reasoning", text: "Thinking about Rum Baba", state: "done", providerMetadata: signed },
+      { type: "tool-find_place", toolCallId: "call_0", state: "output-available", input: { cityId: amsterdam.id, query: "Rum Baba" }, output: { places: [] }, callProviderMetadata: signed },
+      { type: "text", text: "It's flexible now.", state: "done", providerMetadata: signed },
+    ] };
+    const response = await POST(request({ messages: [userMessage("Where is Rum Baba?"), earlier, userMessage("Fit it in on day 3")] }));
+    expect(response.status).toBe(200);
+    await response.text();
+    const sent = JSON.stringify(JSON.parse(mocks.fetch.mock.calls[0][1].body).messages);
+    expect(sent).toContain("It's flexible now.");
+    expect(sent).toContain("call_0");
+    expect(sent).not.toContain("signed-by-the-other-model");
+    expect(sent).not.toContain("Thinking about Rum Baba");
+  });
+
+  it("says why an answer failed, for the traveller and in the log", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failed = async () => (await events(await POST(request()))).find((entry) => entry.type === "error")?.errorText;
+    mocks.fetch.mockResolvedValueOnce(Response.json({ error: { code: 402, message: "Insufficient credits" } }, { status: 402 }));
+    expect(JSON.parse(await failed())).toEqual({ error: "The agent's account is out of credit." });
+    expect(logged).toHaveBeenCalledWith("Traveller assistant failed", "AI_APICallError", 402, "Insufficient credits");
+    mocks.fetch.mockResolvedValueOnce(sse([{ error: { code: 400, message: "Corrupted thought signature." } }]));
+    expect(JSON.parse(await failed())).toEqual({ error: "The assistant couldn't finish (error 400). Try again." });
+    mocks.fetch.mockRejectedValueOnce(new DOMException("The operation timed out.", "TimeoutError"));
+    expect(JSON.parse(await failed())).toEqual({ error: "The assistant took too long. Try again." });
+    logged.mockRestore();
+  });
+
   it("checks configuration, consent and model before spending anything", async () => {
     expect((await POST(request({ provider: { provider: "openrouter", model: "other/model" } }))).status).toBe(409);
     expect((await POST(request({ consent: false }))).status).toBe(400);

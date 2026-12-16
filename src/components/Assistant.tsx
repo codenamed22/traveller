@@ -34,8 +34,12 @@ type Props = {
 // `ask` sends at once; `prefill` opens with the text in the box, for the traveller to send or change.
 export type AssistantHandle = { ask: (text: string) => void; prefill: (text: string) => void };
 
-function errorText(error: Error) {
+// The server's own reason, or what the hosting platform's plain-text errors and a lost connection mean.
+export function errorText(error: Error) {
   try { const parsed = JSON.parse(error.message); if (typeof parsed?.error === "string") return parsed.error; } catch { /* not a JSON error body */ }
+  if (/FUNCTION_INVOCATION_TIMEOUT|GATEWAY_TIMEOUT/.test(error.message)) return "The assistant took too long. Try again.";
+  if (/FUNCTION_PAYLOAD_TOO_LARGE|Request Entity Too Large/i.test(error.message)) return "The chat is too long to send. Start a new chat.";
+  if (error instanceof TypeError || /Failed to fetch|Load failed|NetworkError/.test(error.message)) return "Couldn't reach the assistant. Check your connection.";
   return "The assistant couldn't answer. Try again.";
 }
 
