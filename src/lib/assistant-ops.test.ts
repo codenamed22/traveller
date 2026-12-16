@@ -2,6 +2,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import { describe, expect, it } from "vitest";
 import { applyOperations, assistantContext, operationSchema, proposalSchema, ticketTargets, type Operation } from "./assistant-ops";
 import type { Journey } from "./journey";
+import type { Forecast } from "./weather";
 import { minuteAt, newStop, newTrip, persistedPlan, type DayPlan, type Place, type Schedule, type TravelEdge, type Trip } from "./trip";
 
 const place = (id: string, name: string): Place => ({ id, name, address: `${name} street`, location: { lat: 52.37, lng: 4.89 } });
@@ -253,5 +254,26 @@ describe("assistant context", () => {
     expect(city.itinerary?.couldFit?.[0]).toContain("Rum Baba: Day 1 (Thu 24 Dec) after Sango Coffee, about 10:20–10:50");
     expect(city.today).toEqual({ date: "2026-12-24", done: ["Sango Coffee"], skipped: [] });
     expect(context.cities[1].itinerary).toBeUndefined();
+    expect(city.weather).toBeUndefined();
+  });
+
+  it("gives the forecast the page shows: each day of the stay that has one, and rain on outdoor visits", () => {
+    const { journey, amsterdam, brussels, coffee } = fixture();
+    // The morning's first visit is a walk in the park this time.
+    const plan = journey.plans[amsterdam.id];
+    plan.snapshot!.trip.stops = plan.snapshot!.trip.stops.map((stop) => stop.id === coffee.id ? { ...stop, name: "Vondelpark", kind: "walk" } : stop);
+    const hour = (time: string) => Temporal.Instant.from(`2026-12-24T${time}:00+01:00`).epochMilliseconds;
+    const forecast: Forecast = {
+      fetchedAt: Temporal.Instant.from("2026-12-24T07:30:00Z").epochMilliseconds,
+      days: { "2026-12-24": { label: "Light rain", icon: "rain", max: 7.4, min: 2.6, rain: 80 }, "2026-12-30": { label: "Clear", icon: "clear", max: 3, min: -2, rain: 0 } },
+      hours: { at: [hour("09:00"), hour("10:00"), hour("11:00"), hour("12:00")], rain: [70, 85, 90, 90] },
+    };
+    const context = assistantContext(journey, { cityId: amsterdam.id, day: 0 }, christmasEve, { [amsterdam.id]: forecast });
+    const [city, other] = context.cities;
+    expect(city.weather).toEqual({ asOf: "2026-12-24 08:30", days: ["2026-12-24: Light rain, 7°/3°C, 80% chance of rain"], note: "Days not listed have no forecast yet." });
+    // The museum is indoors, so only the walk carries the rain.
+    expect(city.itinerary?.days[0].visits).toEqual(["09:30–10:15 Vondelpark (15 min walk before) · outdoors, 85% chance of rain", "11:00–13:00 Rijksmuseum (20 min walk before)"]);
+    expect(other.weather).toBeUndefined();
+    void brussels;
   });
 });

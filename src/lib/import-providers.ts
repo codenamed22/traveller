@@ -8,10 +8,10 @@ export function extractionServices(): ExtractionServices {
     ? { provider: "openrouter" as const, model: process.env.OPENROUTER_MODEL } : youtube;
   return { standard, youtube };
 }
-// The trip assistant ("Quick", and caption suggestions) needs a model that supports tool calling and reads images.
-// The default is an alias for the newest Gemini Hydrogen.
+// The trip assistant ("Quick", and caption suggestions) needs a model that supports tool calling and reads images; it
+// defaults to the import model.
 export function assistantService() {
-  const model = process.env.OPENROUTER_ASSISTANT_MODEL || "~google/gemini-hydrogen-latest";
+  const model = process.env.OPENROUTER_ASSISTANT_MODEL || process.env.OPENROUTER_MODEL;
   return process.env.OPENROUTER_API_KEY && model ? { provider: "openrouter" as const, model } : null;
 }
 // A stronger, pricier model the traveller can choose for the assistant ("Thorough"); also needs tool calling. The

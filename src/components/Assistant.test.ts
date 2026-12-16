@@ -110,8 +110,21 @@ describe("trip assistant panel", () => {
     expect(body.operationId).toMatch(/^[0-9a-f-]{36}$/);
     expect(body.messages.at(-1).parts).toEqual([{ type: "text", text: "What's next?" }]);
     expect(Object.keys(body).sort()).toEqual(["consent", "journey", "messages", "operationId", "provider", "view"]);
+    expect(body.forecasts).toBeUndefined();
     expect(container.textContent).toContain("Your next stop is Rum Baba.");
     expect(button("New chat")).toBeTruthy();
+  });
+
+  it("sends the forecasts the page shows for this trip's cities, so the agent can answer about the weather", async () => {
+    stored["traveller.assistant.consent"] = "2";
+    const fetch = vi.fn(async () => new Response("data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } }));
+    vi.stubGlobal("fetch", fetch);
+    const forecast = { fetchedAt: 1, days: { "2026-12-24": { label: "Light rain", icon: "rain" as const, max: 7, min: 3, rain: 80 } }, hours: { at: [], rain: [] } };
+    await renderAssistant({ forecasts: { [amsterdam.id]: forecast, "another-trip-city": forecast } });
+    await click(button("Open trip assistant"));
+    await click(button("What could I still fit in?"));
+    await settle();
+    expect(JSON.parse(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body)).forecasts).toEqual({ [amsterdam.id]: forecast });
   });
 
   it("switches the chat to the thorough model when chosen, and offers it only when there is one", async () => {

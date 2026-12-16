@@ -1,10 +1,11 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { z } from "zod";
 import { cityTripSchema, journeySchema, type Journey } from "./journey";
-import { bookingConflicts, changeStartDate, lateBookings, formatMinute, isMustSee, maxStopsPerCity, mustSeePriority, newStop, planningKey, plannedStopIds, squeezeInNote, timeSchema, tripDate, visitKindSchema, visitSlotSchema, type Stop, type Trip } from "./trip";
+import { bookingConflicts, changeStartDate, lateBookings, formatMinute, instantForMinute, isMustSee, maxStopsPerCity, mustSeePriority, newStop, planningKey, plannedStopIds, squeezeInNote, timeSchema, tripDate, visitKindSchema, visitSlotSchema, type Stop, type Trip } from "./trip";
 import { dayLabel, markDone, markSkipped, minuteNow, tripModeDays } from "./trip-mode";
 import { attachmentIdSchema } from "./assistant-attachments";
 import type { TicketPlace } from "./tickets";
+import { rainWarningFor, type Forecast } from "./weather";
 
 // Small trip edits the assistant can propose. Nothing is applied until the traveller approves the proposal card, and the
 // same function validates a proposal on the server and applies it in the browser. Day numbers are 1-based within a city
@@ -310,9 +311,23 @@ function clock(trip: Trip, dayIndex: number, minute: number) {
   try { return formatMinute(trip, dayIndex, minute); } catch { return `${Math.floor(minute / 60)}:${String(Math.round(minute % 60)).padStart(2, "0")}`; }
 }
 
+// A city's forecast for the days of its stay, as the traveller's page shows it, one line a day.
+function weatherLines(trip: Trip, forecast: Forecast | undefined) {
+  if (!forecast) return undefined;
+  const days = Array.from({ length: trip.days }, (_, index) => tripDate(trip, index)).flatMap((date) => {
+    const day = forecast.days[date];
+    return day ? [`${date}: ${day.label}, ${Math.round(day.max)}°/${Math.round(day.min)}°C, ${Math.round(day.rain)}% chance of rain`] : [];
+  });
+  if (!days.length) return undefined;
+  let asOf: string | undefined;
+  try { asOf = Temporal.Instant.fromEpochMilliseconds(forecast.fetchedAt).toZonedDateTimeISO(trip.timeZone).toPlainDateTime().toString({ smallestUnit: "minute" }).replace("T", " "); } catch { asOf = undefined; }
+  return { asOf, days, ...(days.length < trip.days ? { note: "Days not listed have no forecast yet." } : {}) };
+}
+
 // What the model sees of the trip: compact, with the ids it may use, the accepted itinerary with clock times, places left
-// out with where they could still fit, and today's progress. Day numbers are 1-based, as in operations.
-export function assistantContext(journey: Journey, view: { cityId?: string; day?: number; tripMode?: boolean }, now: Temporal.Instant) {
+// out with where they could still fit, today's progress, and the forecast the page shows (each city's days, and rain on
+// outdoor visits). Day numbers are 1-based, as in operations.
+export function assistantContext(journey: Journey, view: { cityId?: string; day?: number; tripMode?: boolean }, now: Temporal.Instant, forecasts: Record<string, Forecast> = {}) {
   const viewing = journey.cities.find((trip) => trip.id === view.cityId);
   return {
     trip: journey.title,
@@ -338,12 +353,17 @@ export function assistantContext(journey: Journey, view: { cityId?: string; day?
           outOfDate: outOfDate(snapshot, trip) || undefined,
           days: snapshot.schedule.days.map((planned) => ({
             day: planned.day + 1, date: planned.date,
-            visits: planned.visits.map((visit) => `${clock(snapshot.trip, planned.day, visit.start)}–${clock(snapshot.trip, planned.day, visit.end)} ${name(visit.stopId)} (${Math.round(visit.leg.minutes)} min ${visit.leg.mode === "WALK" ? "walk" : "transit"} before)`),
+            visits: planned.visits.map((visit) => {
+              let rain: number | undefined;
+              try { rain = rainWarningFor(forecasts[trip.id], snapshot.trip, snapshot.trip.stops.find((stop) => stop.id === visit.stopId), snapshot.places[visit.stopId], instantForMinute(snapshot.trip, planned.day, visit.start).epochMilliseconds, instantForMinute(snapshot.trip, planned.day, visit.end).epochMilliseconds); } catch { rain = undefined; }
+              return `${clock(snapshot.trip, planned.day, visit.start)}–${clock(snapshot.trip, planned.day, visit.end)} ${name(visit.stopId)} (${Math.round(visit.leg.minutes)} min ${visit.leg.mode === "WALK" ? "walk" : "transit"} before)${rain !== undefined ? ` · outdoors, ${Math.round(rain)}% chance of rain` : ""}`;
+            }),
           })),
           leftOut: snapshot.schedule.omitted.map(name),
           couldFit: snapshot.schedule.squeezeIns?.map((squeeze) => `${name(squeeze.stopId)}: ${squeezeInNote(snapshot.trip, squeeze)}`),
         } : undefined,
         today: progress ? { date: progress.date, done: progress.completed.map((visit) => name(visit.stopId)), skipped: progress.skipped.map(name) } : undefined,
+        weather: weatherLines(trip, forecasts[trip.id]),
       };
     }),
   };

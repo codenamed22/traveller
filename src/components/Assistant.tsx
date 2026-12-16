@@ -9,6 +9,7 @@ import { giveConsent, hasConsent } from "@/lib/assistant-consent";
 import { isAttachmentPart, maxAttachmentImages, maxAttachmentsPerMessage, maxAttachmentText, type AttachmentInfo } from "@/lib/assistant-attachments";
 import type { ImportImage } from "@/lib/documents";
 import type { Journey } from "@/lib/journey";
+import type { Forecast } from "@/lib/weather";
 import { chosenTicketType, ticketAccept, ticketName, type TicketType } from "@/lib/tickets";
 import { pkpassType } from "@/lib/pkpass";
 
@@ -21,6 +22,8 @@ type Attaching = { id: string; name: string; mime: TicketType; file: File; ready
 type Props = {
   // `thoroughModel` is a stronger, pricier model the traveller can switch to for the chat.
   journey: Journey; view: AssistantView; model: string; thoroughModel?: string;
+  // The forecasts the page shows, by city, so the agent can answer about the weather.
+  forecasts?: Record<string, Forecast>;
   onApply: (operations: Operation[], files: ChatFile[]) => ApplyOutcome | Promise<ApplyOutcome>;
   // Returns why the change can't be undone, or null once it is.
   onUndo: (token: string) => string | null | Promise<string | null>;
@@ -38,7 +41,7 @@ function errorText(error: Error) {
 
 // A chat that answers questions about the trip and suggests small changes as cards to apply. It hides behind a tab on
 // the right edge; opening it adds an #assistant history entry so the back button or gesture closes it again.
-export function Assistant({ journey, view, model, thoroughModel, onApply, onUndo, onReplan, ref }: Props) {
+export function Assistant({ journey, view, model, thoroughModel, forecasts, onApply, onUndo, onReplan, ref }: Props) {
   const [open, setOpen] = useState(false);
   // Quick each time the page loads, so the pricier model is only used when chosen.
   const [thorough, setThorough] = useState(false);
@@ -89,7 +92,12 @@ export function Assistant({ journey, view, model, thoroughModel, onApply, onUndo
     if (open && consented && window.matchMedia?.("(pointer: fine)").matches) field.current?.focus({ preventScroll: true });
   }, [open, consented]);
 
-  const context = () => ({ body: { journey, view: { cityId: view.cityId, day: view.day, tripMode: view.tripMode }, consent: true, provider: { provider: "openrouter", model: thorough && thoroughModel ? thoroughModel : model } } });
+  // Only the trip's own cities' forecasts.
+  const weather = () => Object.fromEntries(journey.cities.flatMap((city) => forecasts?.[city.id] ? [[city.id, forecasts[city.id]]] : []));
+  const context = () => {
+    const current = weather();
+    return { body: { journey, view: { cityId: view.cityId, day: view.day, tripMode: view.tripMode }, consent: true, provider: { provider: "openrouter", model: thorough && thoroughModel ? thoroughModel : model }, ...(Object.keys(current).length ? { forecasts: current } : {}) } };
+  };
 
   function show() {
     setConsented(hasConsent("assistant")); setOpen(true);
