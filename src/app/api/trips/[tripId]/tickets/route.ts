@@ -33,7 +33,7 @@ export async function POST(request: Request, context: Context) {
     if (file.size > maxTicketBytes) throw new HttpError(413, "Tickets can be up to 4 MB.");
     const data = Buffer.from(await file.arrayBuffer());
     const mime = sniffTicket(data);
-    if (!mime) throw new HttpError(415, "Add a PDF, JPEG or PNG.");
+    if (!mime) throw new HttpError(415, "Add a PDF, JPEG, PNG or Wallet pass.");
     const db = database();
     const [trip] = await db.select({ data: trips.data, plan: trips.plan }).from(trips).where(and(eq(trips.id, tripId), eq(trips.owner, owner))).limit(1);
     if (!trip) throw new HttpError(404, "Save the trip before adding tickets.");

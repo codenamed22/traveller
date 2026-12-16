@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { sniffTicket, ticketName, ticketPlaceSchema, ticketsFor, type Ticket } from "./tickets";
+import { chosenTicketType, sniffTicket, ticketName, ticketPlaceSchema, ticketsFor, type Ticket } from "./tickets";
+import { eurostarPass, zipFile } from "./zip-fixture";
 
 describe("tickets", () => {
   it("knows a PDF, JPEG or PNG by its first bytes, whatever it's called", () => {
@@ -8,6 +9,13 @@ describe("tickets", () => {
     expect(sniffTicket(bytes(0xff, 0xd8, 0xff, 0xe0))).toBe("image/jpeg");
     expect(sniffTicket(bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))).toBe("image/png");
     expect(sniffTicket(new TextEncoder().encode("<svg"))).toBeNull();
+    expect(sniffTicket(zipFile({ "pass.json": JSON.stringify(eurostarPass) }))).toBe("application/vnd.apple.pkpass");
+    expect(sniffTicket(zipFile({ "word/document.xml": "<w/>" }))).toBeNull();
+    // Browsers often don't know a Wallet pass, so its name says what it is until the server checks.
+    expect(chosenTicketType({ type: "", name: "Eurostar.pkpass" })).toBe("application/vnd.apple.pkpass");
+    expect(chosenTicketType({ type: "image/png", name: "screenshot.png" })).toBe("image/png");
+    expect(chosenTicketType({ type: "image/gif", name: "sticker.gif" })).toBeUndefined();
+    expect(ticketName("", "application/vnd.apple.pkpass")).toBe("Ticket.pkpass");
     expect(sniffTicket(bytes())).toBeNull();
   });
 

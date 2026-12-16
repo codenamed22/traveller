@@ -3,13 +3,14 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, getToolName, isToolUIPart, type UIMessage } from "ai";
-import { ArrowUp, Check, ChevronLeft, ChevronRight, FileText, Image as ImageIcon, LoaderCircle, Paperclip, RotateCcw, Route, Search, ShieldCheck, Sparkles, Square, SquarePen, X } from "lucide-react";
+import { ArrowUp, Check, ChevronLeft, ChevronRight, FileText, Image as ImageIcon, LoaderCircle, Paperclip, RotateCcw, Route, Search, ShieldCheck, Sparkles, Square, SquarePen, Ticket as PassIcon, X } from "lucide-react";
 import { proposalOutputSchema, type Operation, type ProposalOutput } from "@/lib/assistant-ops";
 import { giveConsent, hasConsent } from "@/lib/assistant-consent";
 import { isAttachmentPart, maxAttachmentImages, maxAttachmentsPerMessage, maxAttachmentText, type AttachmentInfo } from "@/lib/assistant-attachments";
 import type { ImportImage } from "@/lib/documents";
 import type { Journey } from "@/lib/journey";
-import { ticketName, ticketTypes, type TicketType } from "@/lib/tickets";
+import { chosenTicketType, ticketAccept, ticketName, type TicketType } from "@/lib/tickets";
+import { pkpassType } from "@/lib/pkpass";
 
 export type AssistantView = { cityId: string; day: number; tripMode: boolean; today: boolean };
 export type ApplyOutcome = { ok: true; token: string; stale: { id: string; city: string }[] } | { ok: false; error: string };
@@ -110,11 +111,15 @@ export function Assistant({ journey, view, model, thoroughModel, onApply, onUndo
     const room = maxAttachmentsPerMessage - attaching.length;
     if (list.length > room) setAttachError(`Attach up to ${maxAttachmentsPerMessage} files at a time.`);
     for (const file of list.slice(0, Math.max(0, room))) {
-      const mime = ticketTypes.find((type) => type === file.type);
-      if (!mime) { setAttachError("Attach a PDF, JPEG or PNG."); continue; }
+      const mime = chosenTicketType(file);
+      if (!mime) { setAttachError("Attach a PDF, JPEG, PNG or Wallet pass."); continue; }
       const id = `file${nextFile.current++}`;
       setAttaching((current) => [...current, { id, name: ticketName(file.name, mime), mime, file, ready: false, images: [] }]);
-      void import("@/lib/documents").then(({ readDocument }) => readDocument(file)).then(({ text, images }) => {
+      // A Wallet pass is read as the text of its fields; a PDF or photo as its text and page images.
+      const read = mime === pkpassType
+        ? import("@/lib/pkpass").then(async ({ readPassFile }) => ({ text: await readPassFile(file, maxAttachmentText), images: [] as ImportImage[] }))
+        : import("@/lib/documents").then(({ readDocument }) => readDocument(file));
+      void read.then(({ text, images }) => {
         const pages = images.slice(0, maxAttachmentImages);
         setAttaching((current) => current.map((entry) => entry.id === id ? { ...entry, ready: true, images: pages, ...(text ? { text: text.slice(0, maxAttachmentText) } : {}), ...(images.length > pages.length ? { unread: images.length - pages.length } : {}) } : entry));
       }).catch((reason: unknown) => {
@@ -211,13 +216,13 @@ export function Assistant({ journey, view, model, thoroughModel, onApply, onUndo
           onDrop={(event) => { if (!event.dataTransfer.files.length) return; event.preventDefault(); attach([...event.dataTransfer.files]); }}>
           {(attaching.length > 0 || attachError) && <div className="assistant-attachments">
             {attaching.map((entry) => <span key={entry.id} className="assistant-file">
-              {entry.ready ? entry.mime === "application/pdf" ? <FileText size={13} /> : <ImageIcon size={13} /> : <LoaderCircle size={13} className="spin" />}<span>{entry.name}</span>
+              {entry.ready ? <FileIcon mime={entry.mime} /> : <LoaderCircle size={13} className="spin" />}<span>{entry.name}</span>
               <button type="button" className="icon-button" aria-label={`Remove ${entry.name}`} title="Remove" onClick={() => setAttaching((current) => current.filter((other) => other.id !== entry.id))}><X size={12} /></button>
             </span>)}
             {attachError && <p className="assistant-attach-error" role="alert">{attachError}</p>}
           </div>}
           <button type="button" className="icon-button assistant-attach" aria-label="Attach a ticket or booking" title="Attach a ticket or booking" disabled={attaching.length >= maxAttachmentsPerMessage} onClick={() => picker.current?.click()}><Paperclip size={17} /></button>
-          <input ref={picker} type="file" hidden multiple accept={ticketTypes.join(",")} aria-label="Attach a file" onChange={(event) => { const chosen = [...(event.target.files ?? [])]; event.target.value = ""; attach(chosen); }} />
+          <input ref={picker} type="file" hidden multiple accept={ticketAccept} aria-label="Attach a file" onChange={(event) => { const chosen = [...(event.target.files ?? [])]; event.target.value = ""; attach(chosen); }} />
           <textarea ref={field} rows={1} value={input} maxLength={2000} placeholder="Ask or tell me what to change…" aria-label="Message the trip assistant"
             onChange={(event) => setInput(event.target.value)}
             onPaste={(event) => { const pasted = [...event.clipboardData.files]; if (!pasted.length) return; event.preventDefault(); attach(pasted); }}
@@ -228,6 +233,10 @@ export function Assistant({ journey, view, model, thoroughModel, onApply, onUndo
       </>}
     </aside>
   </>;
+}
+
+function FileIcon({ mime }: { mime: TicketType }) {
+  return mime === pkpassType ? <PassIcon size={13} /> : mime === "application/pdf" ? <FileText size={13} /> : <ImageIcon size={13} />;
 }
 
 type MessagesProps = {
@@ -241,7 +250,7 @@ export function AssistantMessages({ messages, cards, onApply, onDismiss, onUndo,
   return <>{messages.map((message) => <div key={message.id} className={`assistant-message ${message.role}`}>
     {message.parts.map((part, index) => {
       if (part.type === "text") return part.text.trim() ? <p key={index} className="assistant-text">{part.text}</p> : null;
-      if (isAttachmentPart(part)) return <span key={index} className="assistant-file">{part.data.mime === "application/pdf" ? <FileText size={13} /> : <ImageIcon size={13} />}<span>{part.data.name}</span></span>;
+      if (isAttachmentPart(part)) return <span key={index} className="assistant-file"><FileIcon mime={part.data.mime} /><span>{part.data.name}</span></span>;
       if (!isToolUIPart(part)) return null;
       const name = getToolName(part);
       if (name === "find_place") {

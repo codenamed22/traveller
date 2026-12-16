@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { eurostarPass, zipFile } from "@/lib/zip-fixture";
 import { GET as list, POST } from "./route";
 import { DELETE, GET } from "./[ticketId]/route";
 import type { Journey } from "@/lib/journey";
@@ -64,10 +65,18 @@ describe("adding a ticket", () => {
     expect(await response.json()).toMatchObject({ ticket: { target: "departure", stopId: null, mime: "image/png", name: "Ticket.png" } });
   });
 
+  it("keeps a Wallet pass as it is, to add to Wallet later", async () => {
+    const { journey, amsterdam } = fixture();
+    mocks.rows = [[{ data: journey, plan: null }], [{ count: 0 }], [{ bytes: null }]];
+    const pass = zipFile({ "pass.json": JSON.stringify(eurostarPass) });
+    const response = await upload(journey.id, { cityId: amsterdam.id, target: "departure" }, new Blob([pass as BlobPart], { type: "" }), "Eurostar.pkpass");
+    expect(await response.json()).toMatchObject({ ticket: { mime: "application/vnd.apple.pkpass", name: "Eurostar.pkpass", size: pass.length } });
+  });
+
   it("refuses files that aren't a PDF, JPEG or PNG, and visits the saved trip doesn't have", async () => {
     const { journey, amsterdam, museum } = fixture();
     const fake = await upload(journey.id, { cityId: amsterdam.id, target: "stop", stopId: museum.id }, new Blob(["<html>"], { type: "application/pdf" }));
-    expect([fake.status, (await fake.json()).error]).toEqual([415, "Add a PDF, JPEG or PNG."]);
+    expect([fake.status, (await fake.json()).error]).toEqual([415, "Add a PDF, JPEG, PNG or Wallet pass."]);
     mocks.rows = [[{ data: journey, plan: null }]];
     const unknown = await upload(journey.id, { cityId: amsterdam.id, target: "stop", stopId: crypto.randomUUID() });
     expect([unknown.status, (await unknown.json()).error]).toEqual([400, "Save the trip before adding tickets."]);

@@ -1,8 +1,9 @@
 "use client";
 
-import { FileText, Image as ImageIcon, LoaderCircle, Paperclip, X } from "lucide-react";
+import { FileText, Image as ImageIcon, LoaderCircle, Paperclip, Ticket as PassIcon, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { ticketTypes, type Ticket, type TicketPlace } from "@/lib/tickets";
+import { ticketAccept, type Ticket, type TicketPlace } from "@/lib/tickets";
+import { pkpassType } from "@/lib/pkpass";
 import { deleteTicket, uploadTicket } from "@/lib/ticket-upload";
 
 export function Tickets({ tripId, place, tickets, onAdd, onRemove }: { tripId: string; place: TicketPlace; tickets: Ticket[]; onAdd: (ticket: Ticket) => void; onRemove: (id: string) => void }) {
@@ -27,11 +28,11 @@ export function Tickets({ tripId, place, tickets, onAdd, onRemove }: { tripId: s
 
   return <div className="tickets">
     {tickets.map((ticket) => <span key={ticket.id} className="ticket">
-      <a href={url(ticket.id)} target="_blank" rel="noopener">{ticket.mime === "application/pdf" ? <FileText size={14} /> : <ImageIcon size={14} />}<span>{ticket.name}</span></a>
+      <a href={url(ticket.id)} target="_blank" rel="noopener">{ticket.mime === pkpassType ? <PassIcon size={14} /> : ticket.mime === "application/pdf" ? <FileText size={14} /> : <ImageIcon size={14} />}<span>{ticket.name}</span></a>
       <button type="button" className="icon-button" aria-label={`Delete ${ticket.name}`} title="Delete" onClick={() => void remove(ticket)}><X size={13} /></button>
     </span>)}
     <button type="button" className="text-button" disabled={busy} onClick={() => input.current?.click()}>{busy ? <LoaderCircle size={14} className="spin" /> : <Paperclip size={14} />}Add ticket</button>
-    <input ref={input} type="file" hidden accept={ticketTypes.join(",")} aria-label="Ticket file" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void add(file); }} />
+    <input ref={input} type="file" hidden accept={ticketAccept} aria-label="Ticket file" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void add(file); }} />
     {error && <p className="notice error" role="alert">{error}</p>}
   </div>;
 }

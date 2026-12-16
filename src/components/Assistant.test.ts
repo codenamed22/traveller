@@ -6,6 +6,7 @@ import type { UIMessage } from "ai";
 import type { ProposalOutput } from "@/lib/assistant-ops";
 import type { Journey } from "@/lib/journey";
 import { newStop, newTrip } from "@/lib/trip";
+import { eurostarPass, zipFile } from "@/lib/zip-fixture";
 import { Assistant, AssistantMessages, type AssistantHandle, type CardState, type ChatFile } from "./Assistant";
 
 // Reading a PDF or photo needs a canvas; here the file's text and page images are given.
@@ -203,7 +204,7 @@ describe("trip assistant panel", () => {
       container.querySelector("textarea")!.dispatchEvent(event);
     });
     await paste([new File(["gif"], "sticker.gif", { type: "image/gif" })]);
-    expect(container.querySelector(".assistant-attach-error")?.textContent).toBe("Attach a PDF, JPEG or PNG.");
+    expect(container.querySelector(".assistant-attach-error")?.textContent).toBe("Attach a PDF, JPEG, PNG or Wallet pass.");
     await paste([ticket]);
     await settle();
     expect(container.querySelector(".assistant-attachments")?.textContent).toContain("ticket.png");
@@ -226,6 +227,28 @@ describe("trip assistant panel", () => {
     await settle();
     const second = JSON.parse(String((fetch.mock.calls[1] as unknown as [string, RequestInit])[1].body));
     expect(second.messages[0].parts).toEqual([{ type: "data-attachment", data: { id: "file1", name: "ticket.png", mime: "image/png" } }]);
+  });
+
+  it("reads a Wallet pass as the text of its fields, whatever the browser calls it", async () => {
+    stored["traveller.assistant.consent"] = "2";
+    const fetch = vi.fn(async () => new Response("data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } }));
+    vi.stubGlobal("fetch", fetch);
+    await renderAssistant();
+    await click(button("Open trip assistant"));
+    await act(async () => {
+      const event = new win.Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: { files: [new File([zipFile({ "pass.json": JSON.stringify(eurostarPass) }) as BlobPart], "Eurostar.pkpass")] } });
+      container.querySelector("textarea")!.dispatchEvent(event);
+    });
+    await settle();
+    await act(async () => (container.querySelector(".assistant-input") as HTMLFormElement).dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+    await settle();
+    const [part, ...rest] = JSON.parse(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body)).messages.at(-1).parts;
+    expect(rest).toEqual([]);
+    expect(part).toMatchObject({ type: "data-attachment", data: { id: "file1", name: "Eurostar.pkpass", mime: "application/vnd.apple.pkpass" } });
+    expect(part.data.text).toContain("Amsterdam Centraal: 09:12");
+    expect(part.data.text).not.toContain("BARCODE");
+    expect(readDocument).not.toHaveBeenCalled();
   });
 
   it("shows the server's reason when a message fails", async () => {
