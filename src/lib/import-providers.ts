@@ -15,9 +15,9 @@ export function assistantService() {
   return process.env.OPENROUTER_API_KEY && model ? { provider: "openrouter" as const, model } : null;
 }
 // A stronger, pricier model the traveller can choose for the assistant ("Thorough"); also needs tool calling. The
-// default is an alias for the newest Gemini Neon.
+// default is Gemini 4 Neon, by its fixed id: the newest-Neon alias resolves to a dated release some accounts may not use.
 export function thoroughAssistantService() {
   const quick = assistantService();
-  const model = process.env.OPENROUTER_ASSISTANT_THOROUGH_MODEL || "~google/gemini-neon-latest";
+  const model = process.env.OPENROUTER_ASSISTANT_THOROUGH_MODEL || "google/gemini-4-neon";
   return quick && model !== quick.model ? { provider: "openrouter" as const, model } : null;
 }
