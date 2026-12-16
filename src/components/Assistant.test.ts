@@ -123,7 +123,7 @@ describe("trip assistant panel", () => {
     expect(container.querySelector("select")).toBeNull();
     await act(async () => root.unmount());
     root = createRoot(container);
-    await renderAssistant({ thoroughModel: "google/gemini-4-argon" });
+    await renderAssistant({ thoroughModel: "~google/gemini-neon-latest" });
     await click(button("Open trip assistant"));
     const mode = container.querySelector("select[aria-label='Assistant mode']") as HTMLSelectElement;
     expect(mode.value).toBe("quick");
@@ -136,7 +136,7 @@ describe("trip assistant panel", () => {
     await click(button("What could I still fit in?"));
     await settle();
     const models = fetch.mock.calls.map((call) => JSON.parse(String((call as unknown as [string, RequestInit])[1].body)).provider.model);
-    expect(models).toEqual(["google/gemini-test", "google/gemini-4-argon"]);
+    expect(models).toEqual(["google/gemini-test", "~google/gemini-neon-latest"]);
   });
 
   it("opens and sends a message handed to it, such as a planning failure, once consent is given", async () => {

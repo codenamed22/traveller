@@ -24,7 +24,7 @@ function completion(content: string) {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.stubEnv("OPENROUTER_API_KEY", "test-only-key"); vi.stubEnv("OPENROUTER_MODEL", "test/model"); vi.stubEnv("OPENROUTER_ASSISTANT_MODEL", "");
+  vi.stubEnv("OPENROUTER_API_KEY", "test-only-key"); vi.stubEnv("OPENROUTER_MODEL", "other/model"); vi.stubEnv("OPENROUTER_ASSISTANT_MODEL", "test/model");
   vi.stubGlobal("fetch", mocks.fetch);
   mocks.requireOwner.mockResolvedValue("owner@example.com");
   mocks.reserveUsage.mockResolvedValue(undefined);
@@ -48,6 +48,7 @@ describe("caption suggestions", () => {
     expect(String(url)).toBe("https://openrouter.ai/api/v1/chat/completions");
     const body = JSON.parse(options.body);
     expect(body.model).toBe("test/model");
+    expect(body.reasoning).toEqual({ effort: "low" });
     const text = JSON.stringify(body.messages);
     expect(text).toContain("Never include people's names");
     expect(text).toContain("Golconda Fort");

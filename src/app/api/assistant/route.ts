@@ -127,6 +127,8 @@ export async function POST(request: Request) {
         ...history,
       ],
       tools, stopWhen: isStepCount(6), maxOutputTokens: thorough ? 4000 : 1500, maxRetries: 0, abortSignal: AbortSignal.timeout(thorough ? 55_000 : 45_000),
+      // Quick thinks briefly, so thinking doesn't use up its shorter reply; Thorough thinks as its model does by default.
+      ...(thorough ? {} : { providerOptions: { openrouter: { reasoning: { effort: "low" } } } }),
       onError: ({ error }) => console.error("Traveller assistant failed", error instanceof Error ? error.name : "UnknownError"),
     });
     return createUIMessageStreamResponse({
