@@ -13,6 +13,7 @@ import { PlacePhotos } from "./PlacePhotos";
 import { TransferFields, TransferLine } from "./TransferFields";
 import { Tickets } from "./Tickets";
 import { ticketsFor, type Ticket, type TicketPlace } from "@/lib/tickets";
+import { deleteTicket, uploadTicket } from "@/lib/ticket-upload";
 import { VisitTimingFields } from "./VisitTiming";
 import { NewTripDialog } from "./NewTripDialog";
 import { PlanningDialog } from "./PlanningDialog";
@@ -50,8 +51,8 @@ import { loadForecasts, useForecasts } from "./useForecasts";
 import { RainWarning, WeatherBadge, WeatherCredit } from "./Weather";
 import { rainWarningFor, swapPrompt } from "@/lib/weather";
 import { fetchPlacePhoto } from "./usePlacePhotos";
-import { applyOperations, type Operation } from "@/lib/assistant-ops";
-import { Assistant, type ApplyOutcome, type AssistantHandle } from "./Assistant";
+import { applyOperations, ticketTargets, type Operation } from "@/lib/assistant-ops";
+import { Assistant, type ApplyOutcome, type AssistantHandle, type ChatFile } from "./Assistant";
 
 // "Paris, France" reads as "Paris" inside a sentence.
 const offlineMessage = "Offline, not saved yet";
@@ -127,7 +128,7 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
   const nativeOpen = useRef(false);
   const replanAfterTrip = useRef<string | null>(null);
   // Assistant changes that can still be undone: the trip before, and the trip they produced.
-  const assistantUndo = useRef(new globalThis.Map<string, { before: Journey; after: string }>());
+  const assistantUndo = useRef(new globalThis.Map<string, { before: Journey; after: string; changed: boolean; tickets: string[] }>());
   const assistant = useRef<AssistantHandle>(null);
   const [shared, setShared] = useState<Record<string, boolean>>(() => Object.fromEntries([...(initialSaved ? [initialSaved] : []), ...(initialList ?? [])].map((entry) => [entry.data.id, Boolean(entry.shared)])));
   const [search, setSearch] = useState<{ id: string; query: string } | null>(null);
@@ -638,23 +639,48 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
     }
   }
 
-  function applyAssistant(operations: Operation[]): ApplyOutcome {
+  // A card can also keep files from the chat with bookings, as tickets. Those are uploaded after the trip changes; if one
+  // fails, the trip goes back and the tickets already added are deleted, so nothing is left half done.
+  async function applyAssistant(operations: Operation[], files: ChatFile[]): Promise<ApplyOutcome> {
     if (busy) return { ok: false, error: `Wait for “${busy}” to finish, then apply.` };
-    const outcome = applyOperations(journey, operations, Temporal.Now.instant());
+    const outcome = applyOperations(journey, operations, Temporal.Now.instant(), files);
     if (outcome.errors.length) return { ok: false, error: `${outcome.errors[0]} Ask again for a fresh suggestion.` };
-    editVersion.current += 1; setLiveDay(undefined); setLiveRoute(undefined); setNotice("");
-    setJourney(outcome.journey);
+    const targets = ticketTargets(journey, operations);
+    if (targets.length && !ticketsSaved) return { ok: false, error: "Save the trip before adding tickets." };
+    const before = journey;
+    const after = JSON.stringify(outcome.journey);
+    const changed = after !== snapshot;
+    if (changed) {
+      editVersion.current += 1; setLiveDay(undefined); setLiveRoute(undefined); setNotice("");
+      setJourney(outcome.journey);
+    }
+    const added: Ticket[] = [];
+    try {
+      for (const target of targets) added.push(await uploadTicket(before.id, target.place, files.find((file) => file.id === target.file)!.file));
+    } catch (cause) {
+      await Promise.allSettled(added.map((ticket) => deleteTicket(before.id, ticket.id)));
+      if (changed) setJourney((current) => JSON.stringify(current) === after ? before : current);
+      return { ok: false, error: cause instanceof Error ? cause.message : "Couldn't add the ticket." };
+    }
+    if (added.length) setTickets((current) => ({ tripId: before.id, list: [...(current.tripId === before.id ? current.list : []), ...added] }));
     const token = crypto.randomUUID();
-    assistantUndo.current.set(token, { before: journey, after: JSON.stringify(outcome.journey) });
+    assistantUndo.current.set(token, { before, after, changed, tickets: added.map((ticket) => ticket.id) });
     return { ok: true, token, stale: outcome.staleCities.map((id) => ({ id, city: outcome.journey.cities.find((city) => city.id === id)?.city ?? "this city" })) };
   }
 
-  function undoAssistant(token: string) {
+  async function undoAssistant(token: string) {
     const entry = assistantUndo.current.get(token);
-    if (!entry || entry.after !== snapshot) return "The trip has changed since, so this can't be undone here. Change it back in the editor.";
-    if (!entry.before.cities.some((city) => city.id === activeCity)) switchCity(entry.before.cities[0].id);
-    editVersion.current += 1; setLiveDay(undefined); setLiveRoute(undefined);
-    setJourney(entry.before); assistantUndo.current.delete(token);
+    if (!entry || (entry.changed && entry.after !== snapshot)) return "The trip has changed since, so this can't be undone here. Change it back in the editor.";
+    if (entry.changed) {
+      if (!entry.before.cities.some((city) => city.id === activeCity)) switchCity(entry.before.cities[0].id);
+      editVersion.current += 1; setLiveDay(undefined); setLiveRoute(undefined);
+      setJourney(entry.before);
+    }
+    assistantUndo.current.delete(token);
+    const deleted: string[] = [];
+    try { for (const id of entry.tickets) { await deleteTicket(entry.before.id, id); deleted.push(id); } }
+    catch (cause) { return cause instanceof Error ? cause.message : "Couldn't delete the ticket."; }
+    finally { if (deleted.length) setTickets((current) => ({ ...current, list: current.list.filter((ticket) => !deleted.includes(ticket.id)) })); }
     return null;
   }
 

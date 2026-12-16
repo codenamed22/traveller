@@ -1,7 +1,7 @@
 // Consent to share trip details with the agent, kept in this browser: for the trip assistant, and for caption
 // suggestions from the iPhone app. Bump a version when what that use shares changes, so everyone is asked again.
 const consents = {
-  assistant: { key: "traveller.assistant.consent", version: "1" },
+  assistant: { key: "traveller.assistant.consent", version: "2" },
   captions: { key: "traveller.captions.consent", version: "1" },
 };
 export type ConsentUse = keyof typeof consents;

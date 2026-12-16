@@ -3,20 +3,26 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, getToolName, isToolUIPart, type UIMessage } from "ai";
-import { ArrowUp, Check, ChevronLeft, ChevronRight, LoaderCircle, RotateCcw, Route, Search, ShieldCheck, Sparkles, Square, SquarePen } from "lucide-react";
+import { ArrowUp, Check, ChevronLeft, ChevronRight, FileText, Image as ImageIcon, LoaderCircle, Paperclip, RotateCcw, Route, Search, ShieldCheck, Sparkles, Square, SquarePen, X } from "lucide-react";
 import { proposalOutputSchema, type Operation, type ProposalOutput } from "@/lib/assistant-ops";
 import { giveConsent, hasConsent } from "@/lib/assistant-consent";
+import { isAttachmentPart, maxAttachmentImages, maxAttachmentsPerMessage, maxAttachmentText, type AttachmentInfo } from "@/lib/assistant-attachments";
+import type { ImportImage } from "@/lib/documents";
 import type { Journey } from "@/lib/journey";
+import { ticketName, ticketTypes, type TicketType } from "@/lib/tickets";
 
 export type AssistantView = { cityId: string; day: number; tripMode: boolean; today: boolean };
 export type ApplyOutcome = { ok: true; token: string; stale: { id: string; city: string }[] } | { ok: false; error: string };
-export type CardState = { status: "applied"; token: string; stale: { id: string; city: string }[] } | { status: "undone" } | { status: "dismissed" } | { status: "failed"; error: string };
+export type CardState = { status: "applying" } | { status: "applied"; token: string; stale: { id: string; city: string }[] } | { status: "undone" } | { status: "dismissed" } | { status: "failed"; error: string };
+// A file attached in the chat, kept in the browser for a card that keeps it with a booking.
+export type ChatFile = { id: string; name: string; file: File };
+type Attaching = { id: string; name: string; mime: TicketType; file: File; ready: boolean; text?: string; images: ImportImage[]; unread?: number };
 type Props = {
   // `thoroughModel` is a stronger, pricier model the traveller can switch to for the chat.
   journey: Journey; view: AssistantView; model: string; thoroughModel?: string;
-  onApply: (operations: Operation[]) => ApplyOutcome;
+  onApply: (operations: Operation[], files: ChatFile[]) => ApplyOutcome | Promise<ApplyOutcome>;
   // Returns why the change can't be undone, or null once it is.
-  onUndo: (token: string) => string | null;
+  onUndo: (token: string) => string | null | Promise<string | null>;
   onReplan: (cityId: string) => void;
   ref?: Ref<AssistantHandle>;
 };
@@ -38,6 +44,11 @@ export function Assistant({ journey, view, model, thoroughModel, onApply, onUndo
   const [consented, setConsented] = useState(false);
   const [input, setInput] = useState("");
   const [cards, setCards] = useState<Record<string, CardState>>({});
+  const [attaching, setAttaching] = useState<Attaching[]>([]);
+  const [attachError, setAttachError] = useState("");
+  const files = useRef(new Map<string, ChatFile>());
+  const nextFile = useRef(1);
+  const picker = useRef<HTMLInputElement>(null);
   const pushed = useRef(false);
   const afterClose = useRef<(() => void) | null>(null);
   const drag = useRef<number | null>(null);
@@ -47,8 +58,9 @@ export function Assistant({ journey, view, model, thoroughModel, onApply, onUndo
   const pending = useRef<string | null>(null);
   // Each request carries the recent conversation, the trip as it is now (see context()) and a fresh operation id for the
   // usage limit.
+  // Page images of attached files go with the newest message only.
   const transport = useMemo(() => new DefaultChatTransport({ api: "/api/assistant", prepareSendMessagesRequest: ({ messages, body }) => ({
-    body: { ...body, messages: messages.slice(-24), operationId: crypto.randomUUID() },
+    body: { ...body, messages: messages.slice(-24).map((message, index, recent) => index === recent.length - 1 ? message : { ...message, parts: message.parts.filter((part) => part.type !== "file") }), operationId: crypto.randomUUID() },
   }) }), []);
   const { messages, sendMessage, status, error, stop, setMessages, regenerate, clearError } = useChat({ id: journey.id, transport });
   const busy = status === "submitted" || status === "streaming";
@@ -92,11 +104,42 @@ export function Assistant({ journey, view, model, thoroughModel, onApply, onUndo
     const waiting = pending.current; pending.current = null;
     if (waiting) send(waiting);
   }
+  // A pasted, dropped or chosen file is read here, for the agent to see its text and pages when the message is sent.
+  function attach(list: File[]) {
+    setAttachError("");
+    const room = maxAttachmentsPerMessage - attaching.length;
+    if (list.length > room) setAttachError(`Attach up to ${maxAttachmentsPerMessage} files at a time.`);
+    for (const file of list.slice(0, Math.max(0, room))) {
+      const mime = ticketTypes.find((type) => type === file.type);
+      if (!mime) { setAttachError("Attach a PDF, JPEG or PNG."); continue; }
+      const id = `file${nextFile.current++}`;
+      setAttaching((current) => [...current, { id, name: ticketName(file.name, mime), mime, file, ready: false, images: [] }]);
+      void import("@/lib/documents").then(({ readDocument }) => readDocument(file)).then(({ text, images }) => {
+        const pages = images.slice(0, maxAttachmentImages);
+        setAttaching((current) => current.map((entry) => entry.id === id ? { ...entry, ready: true, images: pages, ...(text ? { text: text.slice(0, maxAttachmentText) } : {}), ...(images.length > pages.length ? { unread: images.length - pages.length } : {}) } : entry));
+      }).catch((reason: unknown) => {
+        setAttaching((current) => current.filter((entry) => entry.id !== id));
+        setAttachError(reason instanceof Error ? reason.message : "Couldn't read that file.");
+      });
+    }
+  }
   function send(text: string) {
     const message = text.trim();
-    if (!message || busy) return;
-    clearError(); setInput("");
-    void sendMessage({ text: message.slice(0, 2000) }, context());
+    const ready = attaching.filter((entry) => entry.ready);
+    if ((!message && !ready.length) || busy || ready.length < attaching.length) return;
+    clearError(); setInput(""); setAttaching([]); setAttachError("");
+    if (!ready.length) { void sendMessage({ text: message.slice(0, 2000) }, context()); return; }
+    // The newest message carries at most a few page images in all; pages beyond them are noted as unread.
+    let room = maxAttachmentImages;
+    const parts: UIMessage["parts"] = message ? [{ type: "text", text: message.slice(0, 2000) }] : [];
+    for (const entry of ready) {
+      const images = entry.images.slice(0, room); room -= images.length;
+      const unread = (entry.unread ?? 0) + entry.images.length - images.length;
+      files.current.set(entry.id, { id: entry.id, name: entry.name, file: entry.file });
+      const data: AttachmentInfo = { id: entry.id, name: entry.name, mime: entry.mime, ...(entry.text ? { text: entry.text } : {}), ...(unread ? { unread: Math.min(20, unread) } : {}) };
+      parts.push({ type: "data-attachment", data }, ...images.map((image) => ({ type: "file" as const, mediaType: image.mediaType, url: `data:${image.mediaType};base64,${image.data}`, filename: `${entry.name} · ${image.label}` })));
+    }
+    void sendMessage({ role: "user", parts }, context());
   }
   useImperativeHandle(ref, () => ({
     ask(text: string) {
@@ -108,12 +151,14 @@ export function Assistant({ journey, view, model, thoroughModel, onApply, onUndo
     },
   }));
   function submit(event: FormEvent) { event.preventDefault(); send(input); }
-  function apply(id: string, proposal: ProposalOutput) {
-    const outcome = onApply(proposal.operations);
+  async function apply(id: string, proposal: ProposalOutput) {
+    setCards((current) => ({ ...current, [id]: { status: "applying" } }));
+    const outcome = await onApply(proposal.operations, [...files.current.values()]);
     setCards((current) => ({ ...current, [id]: outcome.ok ? { status: "applied", token: outcome.token, stale: outcome.stale } : { status: "failed", error: outcome.error } }));
   }
-  function undo(id: string, token: string) {
-    const problem = onUndo(token);
+  async function undo(id: string, token: string) {
+    setCards((current) => ({ ...current, [id]: { status: "applying" } }));
+    const problem = await onUndo(token);
     setCards((current) => ({ ...current, [id]: problem ? { status: "failed", error: problem } : { status: "undone" } }));
   }
 
@@ -141,13 +186,13 @@ export function Assistant({ journey, view, model, thoroughModel, onApply, onUndo
           <option value="quick">Quick</option>
           <option value="thorough">Thorough</option>
         </select>}
-        {messages.length > 0 && <button type="button" className="icon-button" title="New chat" aria-label="New chat" disabled={busy} onClick={() => { setMessages([]); setCards({}); clearError(); }}><SquarePen size={17} /></button>}
+        {messages.length > 0 && <button type="button" className="icon-button" title="New chat" aria-label="New chat" disabled={busy} onClick={() => { setMessages([]); setCards({}); files.current.clear(); clearError(); }}><SquarePen size={17} /></button>}
         <button type="button" className="icon-button" title="Close" aria-label="Close trip assistant" onClick={() => hide()}><ChevronRight size={19} /></button>
       </header>
       {!consented ? <div className="assistant-consent">
         <ShieldCheck size={26} />
         <h3>Before you chat</h3>
-        <p>Your messages and trip details are shared with an AI service to answer. Charges apply based on AI and map usage.</p>
+        <p>Your messages, files and trip details are shared with an AI service to answer. Charges apply based on AI and map usage.</p>
         <p>Nothing changes until you tap Apply.</p>
         <button type="button" className="button primary" onClick={accept}><Check size={16} />I agree, start chatting</button>
       </div> : <>
@@ -156,17 +201,29 @@ export function Assistant({ journey, view, model, thoroughModel, onApply, onUndo
             <p>Ask about your plan or tell me what to change. I&apos;ll suggest it as a card for you to apply.</p>
             <div className="assistant-chips">{suggestions.map((text) => <button type="button" key={text} onClick={() => send(text)}>{text}</button>)}</div>
           </div>}
-          <AssistantMessages messages={messages} cards={cards} onApply={apply} onDismiss={(id) => setCards((current) => ({ ...current, [id]: { status: "dismissed" } }))} onUndo={undo} onReplan={(cityId) => hide(() => onReplan(cityId))} />
+          <AssistantMessages messages={messages} cards={cards} onApply={(id, proposal) => void apply(id, proposal)} onDismiss={(id) => setCards((current) => ({ ...current, [id]: { status: "dismissed" } }))} onUndo={(id, token) => void undo(id, token)} onReplan={(cityId) => hide(() => onReplan(cityId))} />
           {silent && <p className="assistant-note">I couldn&apos;t work that one out. Try saying it another way, or make the change in the editor.</p>}
           {waiting && <p className="assistant-thinking"><LoaderCircle size={14} className="spin" />Thinking…</p>}
           {error && <div className="assistant-error" role="alert"><span>{errorText(error)}</span><button type="button" className="button secondary small" onClick={() => { clearError(); void regenerate(context()); }}>Try again</button></div>}
         </div>
-        <form className="assistant-input" onSubmit={submit}>
+        <form className="assistant-input" onSubmit={submit}
+          onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
+          onDrop={(event) => { if (!event.dataTransfer.files.length) return; event.preventDefault(); attach([...event.dataTransfer.files]); }}>
+          {(attaching.length > 0 || attachError) && <div className="assistant-attachments">
+            {attaching.map((entry) => <span key={entry.id} className="assistant-file">
+              {entry.ready ? entry.mime === "application/pdf" ? <FileText size={13} /> : <ImageIcon size={13} /> : <LoaderCircle size={13} className="spin" />}<span>{entry.name}</span>
+              <button type="button" className="icon-button" aria-label={`Remove ${entry.name}`} title="Remove" onClick={() => setAttaching((current) => current.filter((other) => other.id !== entry.id))}><X size={12} /></button>
+            </span>)}
+            {attachError && <p className="assistant-attach-error" role="alert">{attachError}</p>}
+          </div>}
+          <button type="button" className="icon-button assistant-attach" aria-label="Attach a ticket or booking" title="Attach a ticket or booking" disabled={attaching.length >= maxAttachmentsPerMessage} onClick={() => picker.current?.click()}><Paperclip size={17} /></button>
+          <input ref={picker} type="file" hidden multiple accept={ticketTypes.join(",")} aria-label="Attach a file" onChange={(event) => { const chosen = [...(event.target.files ?? [])]; event.target.value = ""; attach(chosen); }} />
           <textarea ref={field} rows={1} value={input} maxLength={2000} placeholder="Ask or tell me what to change…" aria-label="Message the trip assistant"
             onChange={(event) => setInput(event.target.value)}
+            onPaste={(event) => { const pasted = [...event.clipboardData.files]; if (!pasted.length) return; event.preventDefault(); attach(pasted); }}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(input); } }} />
           {busy ? <button type="button" className="round-send" aria-label="Stop" title="Stop" onClick={() => void stop()}><Square size={14} /></button>
-            : <button type="submit" className="round-send" aria-label="Send" title="Send" disabled={!input.trim()}><ArrowUp size={17} /></button>}
+            : <button type="submit" className="round-send" aria-label="Send" title="Send" disabled={(!input.trim() && !attaching.length) || attaching.some((entry) => !entry.ready)}><ArrowUp size={17} /></button>}
         </form>
       </>}
     </aside>
@@ -184,6 +241,7 @@ export function AssistantMessages({ messages, cards, onApply, onDismiss, onUndo,
   return <>{messages.map((message) => <div key={message.id} className={`assistant-message ${message.role}`}>
     {message.parts.map((part, index) => {
       if (part.type === "text") return part.text.trim() ? <p key={index} className="assistant-text">{part.text}</p> : null;
+      if (isAttachmentPart(part)) return <span key={index} className="assistant-file">{part.data.mime === "application/pdf" ? <FileText size={13} /> : <ImageIcon size={13} />}<span>{part.data.name}</span></span>;
       if (!isToolUIPart(part)) return null;
       const name = getToolName(part);
       if (name === "find_place") {
@@ -209,6 +267,7 @@ export function ProposalCard({ proposal, state, onApply, onDismiss, onUndo, onRe
     {state?.status === "failed" && <p className="proposal-error" role="alert">{state.error}</p>}
     <div className="proposal-actions">
       {!state && <><button type="button" className="button primary small" onClick={onApply}><Check size={15} />Apply</button><button type="button" className="button secondary small" onClick={onDismiss}>Dismiss</button></>}
+      {state?.status === "applying" && <span className="proposal-status"><LoaderCircle size={14} className="spin" /></span>}
       {state?.status === "applied" && <>
         <span className="proposal-status"><Check size={14} />Applied</span>
         <button type="button" className="button secondary small" onClick={() => onUndo(state.token)}><RotateCcw size={14} />Undo</button>

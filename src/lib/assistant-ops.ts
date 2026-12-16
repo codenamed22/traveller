@@ -3,6 +3,8 @@ import { z } from "zod";
 import { cityTripSchema, journeySchema, type Journey } from "./journey";
 import { bookingConflicts, changeStartDate, lateBookings, formatMinute, isMustSee, maxStopsPerCity, mustSeePriority, newStop, planningKey, plannedStopIds, squeezeInNote, timeSchema, tripDate, visitKindSchema, visitSlotSchema, type Stop, type Trip } from "./trip";
 import { dayLabel, markDone, markSkipped, minuteNow, tripModeDays } from "./trip-mode";
+import { attachmentIdSchema } from "./assistant-attachments";
+import type { TicketPlace } from "./tickets";
 
 // Small trip edits the assistant can propose. Nothing is applied until the traveller approves the proposal card, and the
 // same function validates a proposal on the server and applies it in the browser. Day numbers are 1-based within a city
@@ -14,9 +16,9 @@ const location = z.object({ lat: z.number().min(-90).max(90), lng: z.number().mi
 // One flat object per change, rather than a union of shapes: small models fill a flat schema far more reliably. Field
 // names match the trip data the model reads (day, booked, minutes, travel), and applyOperations checks which fields
 // each type needs.
-export const operationTypes = ["add_stop", "update_stop", "remove_stop", "update_city", "update_transfer", "mark_progress"] as const;
+export const operationTypes = ["add_stop", "update_stop", "remove_stop", "update_city", "update_transfer", "mark_progress", "attach_ticket"] as const;
 export const operationSchema = z.object({
-  type: z.enum(operationTypes).describe("add_stop needs cityId and name; update_stop, remove_stop and mark_progress need stopId; update_city needs cityId; update_transfer needs cityId and transfer"),
+  type: z.enum(operationTypes).describe("add_stop needs cityId and name; update_stop, remove_stop and mark_progress need stopId; update_city needs cityId; update_transfer needs cityId and transfer; attach_ticket needs file and either stopId, or cityId and transfer"),
   cityId: id.optional(), stopId: id.optional(),
   name: z.string().trim().min(1).max(200).optional().describe("add_stop: the place's name; update_stop: a new name"),
   place: z.object({ placeId: z.string().min(1).max(300), location }).strict().optional().describe("add_stop: placeId and location from find_place, so the place is on the map"),
@@ -34,6 +36,9 @@ export const operationSchema = z.object({
   days: z.number().int().min(1).max(7).optional().describe("update_city: length of the stay"), startDate: z.iso.date().optional().describe("update_city: first day, YYYY-MM-DD"),
   transfer: z.enum(["arrival", "departure"]).optional(), time: timeSchema.optional().describe("update_transfer: arrival or departure time"),
   reference: z.string().trim().max(100).optional().describe("update_transfer: flight or train number; empty removes it"),
+  by: z.enum(["flight", "train", "bus", "car", "other"]).optional().describe("update_transfer: how they travel; with time, adds a missing arrival or departure"),
+  station: z.string().trim().max(200).optional().describe("update_transfer: the airport or station in this city, as named"),
+  file: attachmentIdSchema.optional().describe("attach_ticket: the attached file's id, e.g. file1"),
   status: z.enum(["done", "skipped"]).optional().describe("mark_progress"),
 }).strict();
 export type Operation = z.infer<typeof operationSchema>;
@@ -75,11 +80,16 @@ const outOfDate = (snapshot: { trip: Trip; schedule: { days: { visits: { stopId:
 const modeText = { AUTO: "Auto", WALK: "Walk", TRANSIT: "Transit" } as const;
 const modes = { auto: "AUTO", walk: "WALK", transit: "TRANSIT" } as const;
 
-export function applyOperations(journey: Journey, operations: Operation[], now: Temporal.Instant = Temporal.Now.instant()): ApplyResult {
+const transportBy = { flight: "FLIGHT", train: "TRAIN", bus: "BUS", car: "CAR", other: "OTHER" } as const;
+const transportText = { FLIGHT: "Flight", TRAIN: "Train", BUS: "Coach", CAR: "Car", OTHER: "Transfer" } as const;
+
+// `files` are the files attached in the chat, which attach_ticket keeps with a visit, arrival or departure.
+export function applyOperations(journey: Journey, operations: Operation[], now: Temporal.Instant = Temporal.Now.instant(), files: { id: string; name: string }[] = []): ApplyResult {
   const cities: Trip[] = structuredClone(journey.cities);
   const execution: NonNullable<Journey["execution"]> = structuredClone(journey.execution ?? {});
   const changes: string[] = []; const warnings: string[] = []; const errors: string[] = [];
   const touched = new Set<string>();
+  const attached = new Set<string>();
 
   const city = (cityId: string) => {
     const found = cities.find((candidate) => candidate.id === cityId);
@@ -203,11 +213,24 @@ export function applyOperations(journey: Journey, operations: Operation[], now: 
         const trip = city(need(operation.cityId, "cityId"));
         const kind = need(operation.transfer, "transfer");
         const transfer = trip[kind];
-        if (!transfer) throw new Error(`${trip.city} has no ${kind} details yet; add them in the city settings.`);
+        const by = operation.by ? transportBy[operation.by] : undefined;
+        if (!transfer) {
+          if (!by || operation.time === undefined) throw new Error(`${trip.city} has no ${kind} details yet; give how they travel and the time to add them.`);
+          trip[kind] = { mode: by, time: operation.time, place: operation.station ?? "", ...(operation.reference ? { reference: operation.reference } : {}) };
+          touched.add(trip.id);
+          changes.push(`+ ${trip.city} ${kind} · ${[operation.reference || transportText[by], operation.time, operation.station].filter(Boolean).join(" · ")}`);
+          continue;
+        }
         const next = { ...transfer };
         const parts: string[] = [];
+        if (by && by !== transfer.mode) { next.mode = by; delete next.routeMinutes; parts.push(`${transportText[transfer.mode]} → ${transportText[by]}`); }
         // A new time needs a new route to or from the hotel; the next plan finds it.
         if (operation.time !== undefined && operation.time !== transfer.time) { next.time = operation.time; delete next.routeMinutes; parts.push(`${transfer.time} → ${operation.time}`); }
+        if (operation.station !== undefined && operation.station !== transfer.place) {
+          next.place = operation.station; delete next.placeId; delete next.location; delete next.routeMinutes;
+          parts.push(operation.station ? `at ${operation.station}` : "station removed");
+          if (operation.station && transfer.placeId) warnings.push(`Confirm ${operation.station} on the map.`);
+        }
         if (operation.reference !== undefined && operation.reference !== (transfer.reference ?? "")) {
           if (operation.reference) next.reference = operation.reference; else delete next.reference;
           parts.push(operation.reference ? `reference ${operation.reference}` : "reference removed");
@@ -215,6 +238,21 @@ export function applyOperations(journey: Journey, operations: Operation[], now: 
         if (!parts.length) { warnings.push(`${trip.city} ${kind}: nothing to change.`); continue; }
         trip[kind] = next; touched.add(trip.id);
         changes.push(`${trip.city} ${kind}: ${parts.join(" · ")}`);
+      } else if (operation.type === "attach_ticket") {
+        const id = need(operation.file, "file");
+        const file = files.find((candidate) => candidate.id === id);
+        if (!file) throw new Error(`${id} isn't attached in this chat. Add the file again.`);
+        let target: string;
+        if (operation.stopId) target = stopIn(operation.stopId).stop.name;
+        else {
+          const trip = city(need(operation.cityId, "cityId")); const kind = need(operation.transfer, "transfer");
+          if (!trip[kind]) throw new Error(`${trip.city} has no ${kind} to keep a ticket with.`);
+          target = `${trip.city} ${kind}`;
+        }
+        const key = `${id}:${operation.stopId ?? `${operation.cityId}:${operation.transfer}`}`;
+        if (attached.has(key)) continue;
+        attached.add(key);
+        changes.push(`Ticket ${file.name} → ${target}`);
       } else {
         const stopId = need(operation.stopId, "stopId"); const status = need(operation.status, "status");
         const entry = tripModeDays(cities, journey.plans, execution, now).find((candidate) => candidate.isToday && candidate.plan.visits.some((visit) => visit.stopId === stopId));
@@ -248,6 +286,22 @@ export function applyOperations(journey: Journey, operations: Operation[], now: 
   return { journey: next, changes, warnings, staleCities, errors: [] };
 }
 
+// Where each attach_ticket in a proposal keeps its file. Visits are found in the trip; the card is only offered for ones
+// in it.
+export function ticketTargets(journey: Journey, operations: Operation[]): { file: string; place: TicketPlace }[] {
+  const seen = new Set<string>();
+  return operations.flatMap((operation) => {
+    if (operation.type !== "attach_ticket" || !operation.file) return [];
+    const cityId = operation.stopId ? journey.cities.find((trip) => trip.stops.some((stop) => stop.id === operation.stopId))?.id : operation.cityId;
+    if (!cityId) return [];
+    const place: TicketPlace = operation.stopId ? { cityId, target: "stop", stopId: operation.stopId } : { cityId, target: operation.transfer ?? "arrival", stopId: null };
+    const key = `${operation.file}:${place.target}:${place.stopId ?? cityId}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ file: operation.file, place }];
+  });
+}
+
 function localNow(trip: Trip, now: Temporal.Instant) {
   try { return now.toZonedDateTimeISO(trip.timeZone).toPlainDateTime().toString({ smallestUnit: "minute" }).replace("T", " "); } catch { return undefined; }
 }
@@ -272,8 +326,8 @@ export function assistantContext(journey: Journey, view: { cityId?: string; day?
       return {
         cityId: trip.id, city: trip.city, firstDay: trip.startDate, lastDay: tripDate(trip, trip.days - 1), days: trip.days, localNow: localNow(trip, now),
         hotel: trip.hotel || undefined, hours: `${trip.dailyStart}–${trip.dailyEnd}`, returnToHotel: trip.returnToHotel,
-        arrival: trip.arrival ? { mode: trip.arrival.mode, time: trip.arrival.time, place: trip.arrival.place || undefined } : undefined,
-        departure: trip.departure ? { mode: trip.departure.mode, time: trip.departure.time, place: trip.departure.place || undefined } : undefined,
+        arrival: trip.arrival ? { mode: trip.arrival.mode, time: trip.arrival.time, place: trip.arrival.place || undefined, reference: trip.arrival.reference } : undefined,
+        departure: trip.departure ? { mode: trip.departure.mode, time: trip.departure.time, place: trip.departure.place || undefined, reference: trip.departure.reference } : undefined,
         places: trip.stops.map((stop) => ({
           id: stop.id, name: stop.name, day: stop.day === null ? "flexible" : stop.day + 1, booked: stop.fixedTime ?? undefined, minutes: stop.duration,
           optional: stop.optional || undefined, mustSee: isMustSee(stop) || undefined, slot: stop.slot, kind: stop.kind, travel: stop.mode === "AUTO" ? undefined : stop.mode.toLowerCase(), onMap: Boolean(stop.placeId && stop.location),

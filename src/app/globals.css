@@ -75,11 +75,12 @@ input[type="date"], input[type="time"] { color-scheme: light; }
 .trip-actions { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
 .workspace-toolbar { padding: 0 32px; display: flex; align-items: center; justify-content: space-between; gap: 20px; background: var(--paper); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); min-height: 62px; }
 .day-tabs { display: flex; gap: 8px; min-width: 0; overflow-x: auto; scrollbar-width: thin; align-self: stretch; }
-.day-tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 17px; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; min-width: 106px; }
+/* Each tab is as wide as its date and forecast; the row scrolls sideways rather than squeezing tabs into each other. */
+.day-tabs button { flex: none; background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 17px; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; min-width: 106px; }
 .day-tabs button:first-child { padding-left: 0; }
 .day-tabs button[aria-pressed="true"] { border-bottom-color: var(--green); color: var(--green); }
-.day-tabs button span { font-size: 13px; font-weight: 500; }
-.day-tabs button small { font-size: 11px; color: var(--muted); }
+.day-tabs button > span { font-size: 13px; font-weight: 500; }
+.day-tabs button small { font-size: 11px; color: var(--muted); display: inline-flex; align-items: center; }
 .day-tabs button.add-day { min-width: 0; color: var(--muted); }
 .day-tabs button.add-day span { display: inline-flex; align-items: center; gap: 5px; }
 .day-tabs button.add-day:hover:not(:disabled) { color: var(--green); }
@@ -449,11 +450,12 @@ blockquote { margin: 0; padding: 7px 11px; border-left: 2px solid #d6dece; backg
 	.day-tabs { gap: 5px; }
 	.day-tabs button { flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 9px 11px; min-width: 67px; }
 	.day-tabs button:first-child { padding-left: 3px; }
-	.day-tabs button span { font-size: 12px; }
+	.day-tabs button > span { font-size: 12px; }
 	.day-tabs button.add-day { min-width: 0; }
 	/* An empty second line, like the date under each day, keeps "Add day" level with "Day N". */
 	.day-tabs button.add-day::after { content: "\00a0"; font-size: 10px; }
 	.day-tabs button small { font-size: 10px; }
+	.day-tabs .weather { margin-left: 5px; gap: 2px; }
 	.mobile-tabs { display: flex; margin: 0; }
 	.mobile-tabs button { padding: 7px; gap: 4px; font-size: 11px; }
 	.workspace { display: block; height: auto; min-height: 0; }
@@ -672,7 +674,13 @@ body.trip-mode-open { overflow: hidden; }
 .proposal-status { display: inline-flex; align-items: center; gap: 4px; color: var(--green); font-weight: 600; font-size: 13px; margin-right: 4px; }
 .proposal-card.applied { border-left-color: #8fb9a7; }
 .proposal-card.undone, .proposal-card.failed { border-left-color: var(--line); }
-.assistant-input { display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--paper); }
+.assistant-input { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--paper); }
+.assistant-input .assistant-attach { width: 36px; height: 40px; flex-shrink: 0; margin-right: -4px; color: var(--muted); }
+.assistant-attachments { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.assistant-file { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 28px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--ink); font-size: 12px; }
+.assistant-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assistant-file .icon-button { width: 22px; height: 22px; margin-right: -4px; }
+.assistant-attach-error { flex-basis: 100%; margin: 0; color: var(--red); font-size: 12.5px; }
 .assistant-input textarea { flex: 1; min-width: 0; resize: none; field-sizing: content; max-height: 140px; min-height: 40px; padding: 9px 12px; border: 1px solid #d8dfd8; border-radius: 20px; font-size: 16px; line-height: 1.35; background: var(--ground); }
 .round-send { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; border: 0; border-radius: 50%; background: var(--green); color: #fff; }
 @media (max-width: 760px) {

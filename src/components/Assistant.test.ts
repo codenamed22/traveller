@@ -6,7 +6,11 @@ import type { UIMessage } from "ai";
 import type { ProposalOutput } from "@/lib/assistant-ops";
 import type { Journey } from "@/lib/journey";
 import { newStop, newTrip } from "@/lib/trip";
-import { Assistant, AssistantMessages, type AssistantHandle, type CardState } from "./Assistant";
+import { Assistant, AssistantMessages, type AssistantHandle, type CardState, type ChatFile } from "./Assistant";
+
+// Reading a PDF or photo needs a canvas; here the file's text and page images are given.
+const readDocument = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/documents", () => ({ readDocument }));
 
 let root: Root;
 let container: HTMLElement;
@@ -68,7 +72,7 @@ describe("trip assistant panel", () => {
     expect(container.textContent).not.toContain("OpenRouter");
     expect(container.textContent).toContain("Charges apply based on AI and map usage.");
     await click(button("I agree, start chatting"));
-    expect(stored["traveller.assistant.consent"]).toBe("1");
+    expect(stored["traveller.assistant.consent"]).toBe("2");
     expect(container.textContent).toContain("Make Day 1 lighter");
     await act(async () => win.history.back());
     expect(container.querySelector(".assistant-panel")?.className).not.toContain("open");
@@ -82,7 +86,7 @@ describe("trip assistant panel", () => {
   });
 
   it("suggests trip-day questions during the trip", async () => {
-    stored["traveller.assistant.consent"] = "1";
+    stored["traveller.assistant.consent"] = "2";
     await renderAssistant({ view: { cityId: amsterdam.id, day: 0, tripMode: true, today: true } });
     await click(button("Open trip assistant"));
     expect(container.textContent).toContain("What's next?");
@@ -90,7 +94,7 @@ describe("trip assistant panel", () => {
   });
 
   it("sends the current trip with each message and shows the streamed reply", async () => {
-    stored["traveller.assistant.consent"] = "1";
+    stored["traveller.assistant.consent"] = "2";
     const stream = ["start", "text-start", "text-delta", "text-end", "finish"].map((type) => JSON.stringify(type === "text-delta" ? { type, id: "t", delta: "Your next stop is Rum Baba." } : type.startsWith("text") ? { type, id: "t" } : { type }));
     const fetch = vi.fn(async () => new Response([...stream.map((line) => `data: ${line}\n\n`), "data: [DONE]\n\n"].join(""), { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } }));
     vi.stubGlobal("fetch", fetch);
@@ -110,7 +114,7 @@ describe("trip assistant panel", () => {
   });
 
   it("switches the chat to the thorough model when chosen, and offers it only when there is one", async () => {
-    stored["traveller.assistant.consent"] = "1";
+    stored["traveller.assistant.consent"] = "2";
     const fetch = vi.fn(async () => new Response(["start", "finish"].map((type) => `data: ${JSON.stringify({ type })}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } }));
     vi.stubGlobal("fetch", fetch);
     await renderAssistant();
@@ -167,7 +171,7 @@ describe("trip assistant panel", () => {
   });
 
   it("says so when a reply ends with nothing to show", async () => {
-    stored["traveller.assistant.consent"] = "1";
+    stored["traveller.assistant.consent"] = "2";
     const chunks = [{ type: "start" }, { type: "tool-input-available", toolCallId: "c", toolName: "propose_changes", input: {} }, { type: "tool-output-available", toolCallId: "c", output: { ...proposal, ok: false, errors: ["Nope"] } }, { type: "finish" }];
     vi.stubGlobal("fetch", vi.fn(async () => new Response([...chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`), "data: [DONE]\n\n"].join(""), { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } })));
     await renderAssistant();
@@ -178,8 +182,54 @@ describe("trip assistant panel", () => {
     expect(container.textContent).toContain("I couldn't work that one out");
   });
 
+  it("reads a pasted ticket, sends it with the message and hands the file to a card that keeps it with a booking", async () => {
+    stored["traveller.assistant.consent"] = "2";
+    readDocument.mockResolvedValue({ text: "", images: [{ data: "AAAA", mediaType: "image/jpeg", label: "ticket.png" }] });
+    const attach = { ...proposal, summary: "Keep the ticket with Rum Baba", operations: [{ type: "attach_ticket" as const, file: "file1", stopId: amsterdam.stops[0].id }], changes: ["Ticket ticket.png → Rum Baba"], warnings: [] };
+    const replies = [
+      [{ type: "start" }, { type: "tool-input-available", toolCallId: "c", toolName: "propose_changes", input: {} }, { type: "tool-output-available", toolCallId: "c", output: attach }, { type: "finish" }],
+      [{ type: "start" }, { type: "finish" }],
+    ];
+    const fetch = vi.fn(async () => new Response([...replies.shift()!.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`), "data: [DONE]\n\n"].join(""), { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } }));
+    vi.stubGlobal("fetch", fetch);
+    const onApply = vi.fn<(operations: unknown, files: ChatFile[]) => Promise<{ ok: true; token: string; stale: [] }>>(async () => ({ ok: true, token: "t1", stale: [] }));
+    const handle = createRef<AssistantHandle>();
+    await renderAssistant({ onApply, ref: handle });
+    await click(button("Open trip assistant"));
+    const ticket = new File(["png"], "ticket.png", { type: "image/png" });
+    const paste = async (files: File[]) => act(async () => {
+      const event = new win.Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: { files } });
+      container.querySelector("textarea")!.dispatchEvent(event);
+    });
+    await paste([new File(["gif"], "sticker.gif", { type: "image/gif" })]);
+    expect(container.querySelector(".assistant-attach-error")?.textContent).toBe("Attach a PDF, JPEG or PNG.");
+    await paste([ticket]);
+    await settle();
+    expect(container.querySelector(".assistant-attachments")?.textContent).toContain("ticket.png");
+    expect(container.querySelector(".assistant-attach-error")).toBeNull();
+    expect(button("Send")?.disabled).toBe(false);
+    await act(async () => (container.querySelector(".assistant-input") as HTMLFormElement).dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+    await settle();
+    const first = JSON.parse(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(first.messages.at(-1).parts).toEqual([
+      { type: "data-attachment", data: { id: "file1", name: "ticket.png", mime: "image/png" } },
+      { type: "file", mediaType: "image/jpeg", url: "data:image/jpeg;base64,AAAA", filename: "ticket.png · ticket.png" },
+    ]);
+    expect(container.querySelector(".assistant-message.user .assistant-file")?.textContent).toBe("ticket.png");
+    expect(container.querySelector(".assistant-attachments")).toBeNull();
+    await click(button("Apply"));
+    expect(onApply).toHaveBeenCalledWith(attach.operations, [{ id: "file1", name: "ticket.png", file: ticket }]);
+    expect(container.querySelector(".proposal-card")?.textContent).toContain("Applied");
+    // Later messages keep what the file said but not its page images.
+    await act(async () => handle.current!.ask("Thanks"));
+    await settle();
+    const second = JSON.parse(String((fetch.mock.calls[1] as unknown as [string, RequestInit])[1].body));
+    expect(second.messages[0].parts).toEqual([{ type: "data-attachment", data: { id: "file1", name: "ticket.png", mime: "image/png" } }]);
+  });
+
   it("shows the server's reason when a message fails", async () => {
-    stored["traveller.assistant.consent"] = "1";
+    stored["traveller.assistant.consent"] = "2";
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "The daily service limit has been reached. Try again tomorrow." }, { status: 429 })));
     await renderAssistant();
     await click(button("Open trip assistant"));

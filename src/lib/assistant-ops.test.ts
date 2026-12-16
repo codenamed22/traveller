@@ -1,6 +1,6 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { describe, expect, it } from "vitest";
-import { applyOperations, assistantContext, operationSchema, proposalSchema, type Operation } from "./assistant-ops";
+import { applyOperations, assistantContext, operationSchema, proposalSchema, ticketTargets, type Operation } from "./assistant-ops";
 import type { Journey } from "./journey";
 import { minuteAt, newStop, newTrip, persistedPlan, type DayPlan, type Place, type Schedule, type TravelEdge, type Trip } from "./trip";
 
@@ -169,7 +169,41 @@ describe("assistant operations", () => {
   it("updates a departure and refuses one that doesn't exist", () => {
     const { journey, amsterdam, brussels } = fixture();
     expect(apply(journey, [{ type: "update_transfer", cityId: amsterdam.id, transfer: "departure", time: "19:10", reference: "IC 1234" }]).changes).toEqual(["Amsterdam departure: 18:00 → 19:10 · reference IC 1234"]);
-    expect(apply(journey, [{ type: "update_transfer", cityId: brussels.id, transfer: "arrival", time: "10:00" }]).errors).toEqual(["Brussels has no arrival details yet; add them in the city settings."]);
+    expect(apply(journey, [{ type: "update_transfer", cityId: brussels.id, transfer: "arrival", time: "10:00" }]).errors).toEqual(["Brussels has no arrival details yet; give how they travel and the time to add them."]);
+    // A ticket can change how and from where they travel; a new station needs confirming on the map again.
+    const flying = { ...journey, cities: [{ ...amsterdam, departure: { ...amsterdam.departure!, placeId: "g-centraal", location: { lat: 52.38, lng: 4.9 } } }, brussels] };
+    const flight = apply(flying, [{ type: "update_transfer", cityId: amsterdam.id, transfer: "departure", by: "flight", station: "Schiphol" }]);
+    expect(flight.changes).toEqual(["Amsterdam departure: Train → Flight · at Schiphol"]);
+    expect(flight.warnings).toContain("Confirm Schiphol on the map.");
+    expect(flight.journey.cities[0].departure).toEqual({ mode: "FLIGHT", time: "18:00", place: "Schiphol" });
+  });
+
+  it("keeps attached files with a visit or a transfer, adding a missing arrival from its ticket", () => {
+    const { journey, amsterdam, brussels, museum } = fixture();
+    const files = [{ id: "file1", name: "rijks.pdf" }, { id: "file2", name: "eurostar.pdf" }];
+    const operations: Operation[] = [
+      { type: "attach_ticket", file: "file1", stopId: museum.id },
+      { type: "update_stop", stopId: museum.id, booked: "11:30" },
+      { type: "attach_ticket", file: "file1", stopId: museum.id },
+      { type: "update_transfer", cityId: brussels.id, transfer: "arrival", by: "train", time: "10:52", station: "Bruxelles-Midi", reference: "Eurostar 9316" },
+      { type: "attach_ticket", file: "file2", cityId: brussels.id, transfer: "arrival" },
+    ];
+    const result = applyOperations(journey, operations, christmasEve, files);
+    expect(result.errors).toEqual([]);
+    expect(result.changes).toEqual(["Ticket rijks.pdf → Rijksmuseum", "Rijksmuseum: booking 11:00 → 11:30", "+ Brussels arrival · Eurostar 9316 · 10:52 · Bruxelles-Midi", "Ticket eurostar.pdf → Brussels arrival"]);
+    expect(result.journey.cities[1].arrival).toEqual({ mode: "TRAIN", time: "10:52", place: "Bruxelles-Midi", reference: "Eurostar 9316" });
+    // Each file goes once to each place; the browser uploads them after applying.
+    expect(ticketTargets(journey, operations)).toEqual([
+      { file: "file1", place: { cityId: amsterdam.id, target: "stop", stopId: museum.id } },
+      { file: "file2", place: { cityId: brussels.id, target: "arrival", stopId: null } },
+    ]);
+    // A ticket on its own changes nothing in the trip, so the itinerary stays current.
+    const alone = applyOperations(journey, [{ type: "attach_ticket", file: "file1", stopId: museum.id }], christmasEve, files);
+    expect(alone.staleCities).toEqual([]);
+    expect(JSON.stringify(alone.journey)).toBe(JSON.stringify(journey));
+    expect(applyOperations(journey, [{ type: "attach_ticket", file: "file3", stopId: museum.id }], christmasEve, files).errors).toEqual(["file3 isn't attached in this chat. Add the file again."]);
+    expect(applyOperations(journey, [{ type: "attach_ticket", file: "file2", cityId: brussels.id, transfer: "departure" }], christmasEve, files).errors).toEqual(["Brussels has no departure to keep a ticket with."]);
+    expect(apply(journey, [{ type: "attach_ticket", file: "file1", stopId: museum.id }]).errors).toEqual(["file1 isn't attached in this chat. Add the file again."]);
   });
 
   it("records done and skipped only for today's planned visits, without making the plan stale", () => {
