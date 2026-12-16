@@ -70,11 +70,14 @@ function failure(error: unknown) {
 }
 // What the traveller sees, as the JSON error body the chat reads.
 function failureText(error: unknown) {
-  const { name, status } = failure(error);
+  const { name, status, message } = failure(error);
   const text = name === "TimeoutError" || name === "AbortError" || status === 408 || status === 504 || status === 524 ? "The assistant took too long. Try again."
     : status === 402 ? "The agent's account is out of credit."
     : status === 429 ? "The agent is busy. Try again in a minute."
-    : status === 401 || status === 403 ? "The agent refused the app's key."
+    // A key's own spending cap answers 403, as does a request the agent's moderation turned away.
+    : status === 403 && /limit/i.test(message) ? "The agent's key has reached its spending limit."
+    : status === 401 ? "The agent refused the app's key."
+    : status === 403 ? "The agent refused this request."
     : `The assistant couldn't finish${status ? ` (error ${status})` : ""}. Try again.`;
   return JSON.stringify({ error: text });
 }

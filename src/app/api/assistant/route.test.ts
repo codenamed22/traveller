@@ -140,6 +140,10 @@ describe("trip assistant API", () => {
     mocks.fetch.mockResolvedValueOnce(Response.json({ error: { code: 402, message: "Insufficient credits" } }, { status: 402 }));
     expect(JSON.parse(await failed())).toEqual({ error: "The agent's account is out of credit." });
     expect(logged).toHaveBeenCalledWith("Traveller assistant failed", "AI_APICallError", 402, "Insufficient credits");
+    mocks.fetch.mockResolvedValueOnce(Response.json({ error: { code: 403, message: "Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys" } }, { status: 403 }));
+    expect(JSON.parse(await failed())).toEqual({ error: "The agent's key has reached its spending limit." });
+    mocks.fetch.mockResolvedValueOnce(Response.json({ error: { code: 401, message: "User not found." } }, { status: 401 }));
+    expect(JSON.parse(await failed())).toEqual({ error: "The agent refused the app's key." });
     mocks.fetch.mockResolvedValueOnce(sse([{ error: { code: 400, message: "Corrupted thought signature." } }]));
     expect(JSON.parse(await failed())).toEqual({ error: "The assistant couldn't finish (error 400). Try again." });
     mocks.fetch.mockRejectedValueOnce(new DOMException("The operation timed out.", "TimeoutError"));
