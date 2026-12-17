@@ -73,7 +73,7 @@ describe("trip assistant panel", () => {
     expect(container.textContent).not.toContain("OpenRouter");
     expect(container.textContent).toContain("Charges apply based on AI and map usage.");
     await click(button("I agree, start chatting"));
-    expect(stored["traveller.assistant.consent"]).toBe("2");
+    expect(stored["traveller.assistant.consent"]).toBe("3");
     expect(container.textContent).toContain("Make Day 1 lighter");
     await act(async () => win.history.back());
     expect(container.querySelector(".assistant-panel")?.className).not.toContain("open");
@@ -87,7 +87,7 @@ describe("trip assistant panel", () => {
   });
 
   it("suggests trip-day questions during the trip", async () => {
-    stored["traveller.assistant.consent"] = "2";
+    stored["traveller.assistant.consent"] = "3";
     await renderAssistant({ view: { cityId: amsterdam.id, day: 0, tripMode: true, today: true } });
     await click(button("Open trip assistant"));
     expect(container.textContent).toContain("What's next?");
@@ -95,7 +95,7 @@ describe("trip assistant panel", () => {
   });
 
   it("sends the current trip with each message and shows the streamed reply", async () => {
-    stored["traveller.assistant.consent"] = "2";
+    stored["traveller.assistant.consent"] = "3";
     const stream = ["start", "text-start", "text-delta", "text-end", "finish"].map((type) => JSON.stringify(type === "text-delta" ? { type, id: "t", delta: "Your next stop is Rum Baba." } : type.startsWith("text") ? { type, id: "t" } : { type }));
     const fetch = vi.fn(async () => new Response([...stream.map((line) => `data: ${line}\n\n`), "data: [DONE]\n\n"].join(""), { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } }));
     vi.stubGlobal("fetch", fetch);
@@ -116,7 +116,7 @@ describe("trip assistant panel", () => {
   });
 
   it("sends the forecasts the page shows for this trip's cities, so the agent can answer about the weather", async () => {
-    stored["traveller.assistant.consent"] = "2";
+    stored["traveller.assistant.consent"] = "3";
     const fetch = vi.fn(async () => new Response("data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } }));
     vi.stubGlobal("fetch", fetch);
     const forecast = { fetchedAt: 1, days: { "2026-12-24": { label: "Light rain", icon: "rain" as const, max: 7, min: 3, rain: 80 } }, hours: { at: [], rain: [] } };
@@ -128,7 +128,7 @@ describe("trip assistant panel", () => {
   });
 
   it("switches the chat to the thorough model when chosen, and offers it only when there is one", async () => {
-    stored["traveller.assistant.consent"] = "2";
+    stored["traveller.assistant.consent"] = "3";
     const fetch = vi.fn(async () => new Response(["start", "finish"].map((type) => `data: ${JSON.stringify({ type })}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } }));
     vi.stubGlobal("fetch", fetch);
     await renderAssistant();
@@ -185,7 +185,7 @@ describe("trip assistant panel", () => {
   });
 
   it("says so when a reply ends with nothing to show", async () => {
-    stored["traveller.assistant.consent"] = "2";
+    stored["traveller.assistant.consent"] = "3";
     const chunks = [{ type: "start" }, { type: "tool-input-available", toolCallId: "c", toolName: "propose_changes", input: {} }, { type: "tool-output-available", toolCallId: "c", output: { ...proposal, ok: false, errors: ["Nope"] } }, { type: "finish" }];
     vi.stubGlobal("fetch", vi.fn(async () => new Response([...chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`), "data: [DONE]\n\n"].join(""), { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } })));
     await renderAssistant();
@@ -197,7 +197,7 @@ describe("trip assistant panel", () => {
   });
 
   it("reads a pasted ticket, sends it with the message and hands the file to a card that keeps it with a booking", async () => {
-    stored["traveller.assistant.consent"] = "2";
+    stored["traveller.assistant.consent"] = "3";
     readDocument.mockResolvedValue({ text: "", images: [{ data: "AAAA", mediaType: "image/jpeg", label: "ticket.png" }] });
     const attach = { ...proposal, summary: "Keep the ticket with Rum Baba", operations: [{ type: "attach_ticket" as const, file: "file1", stopId: amsterdam.stops[0].id }], changes: ["Ticket ticket.png → Rum Baba"], warnings: [] };
     const replies = [
@@ -243,7 +243,7 @@ describe("trip assistant panel", () => {
   });
 
   it("reads a Wallet pass as the text of its fields, whatever the browser calls it", async () => {
-    stored["traveller.assistant.consent"] = "2";
+    stored["traveller.assistant.consent"] = "3";
     const fetch = vi.fn(async () => new Response("data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } }));
     vi.stubGlobal("fetch", fetch);
     await renderAssistant();
@@ -265,7 +265,7 @@ describe("trip assistant panel", () => {
   });
 
   it("shows the server's reason when a message fails", async () => {
-    stored["traveller.assistant.consent"] = "2";
+    stored["traveller.assistant.consent"] = "3";
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "The daily service limit has been reached. Try again tomorrow." }, { status: 429 })));
     await renderAssistant();
     await click(button("Open trip assistant"));
@@ -276,7 +276,7 @@ describe("trip assistant panel", () => {
   });
 
   it("shows the reason a reply stopped partway, and what the platform's plain errors mean", async () => {
-    stored["traveller.assistant.consent"] = "2";
+    stored["traveller.assistant.consent"] = "3";
     const failed = ['data: {"type":"start"}', `data: ${JSON.stringify({ type: "error", errorText: JSON.stringify({ error: "The agent's account is out of credit." }) })}`, "data: [DONE]"].join("\n\n") + "\n\n";
     vi.stubGlobal("fetch", vi.fn(async () => new Response(failed, { headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } })));
     await renderAssistant();

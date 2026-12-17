@@ -209,7 +209,7 @@ export function Assistant({ journey, view, model, thoroughModel, forecasts, onAp
       {!consented ? <div className="assistant-consent">
         <ShieldCheck size={26} />
         <h3>Before you chat</h3>
-        <p>Your messages, files and trip details are shared with an AI service to answer. Charges apply based on AI and map usage.</p>
+        <p>Your messages, files and trip details are shared with an AI service to answer. Short notes from your chats are kept so the assistant remembers them. Charges apply based on AI and map usage.</p>
         <p>Nothing changes until you tap Apply.</p>
         <button type="button" className="button primary" onClick={accept}><Check size={16} />I agree, start chatting</button>
       </div> : <>

@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { database } from "@/db";
 import { trips } from "@/db/schema";
+import { forgetTrip } from "@/lib/assistant-memory";
 import { apiError, HttpError, readJson, requireOwner } from "@/lib/server";
 import { tripSchema } from "@/lib/trip";
 import { journeySchema, savedPlanSchema } from "@/lib/journey";
@@ -47,6 +48,7 @@ export async function DELETE(request: Request, context: Context) {
     const owner = await requireOwner(request);
     const tripId = z.uuid().parse((await context.params).tripId);
     await database().delete(trips).where(and(eq(trips.id, tripId), eq(trips.owner, owner)));
+    await forgetTrip(owner, tripId);
     return new Response(null, { status: 204 });
   } catch (error) { return apiError(error); }
 }

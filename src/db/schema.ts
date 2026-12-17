@@ -42,3 +42,11 @@ export const operations = pgTable("operations", {
   owner: text("owner").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [primaryKey({ columns: [table.owner, table.id] })]);
+// The trip assistant's notes from earlier chats, kept short: the traveller's general tastes (scope "tastes") and, for
+// each trip, what was decided there (scope is the trip's id). A trip only open in the browser has notes too.
+export const assistantMemory = pgTable("assistant_memory", {
+  owner: text("owner").notNull(),
+  scope: text("scope").notNull(),
+  notes: text("notes").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [primaryKey({ columns: [table.owner, table.scope] })]);
