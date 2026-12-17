@@ -15,9 +15,10 @@ export function assistantService() {
   return process.env.OPENROUTER_API_KEY && model ? { provider: "openrouter" as const, model } : null;
 }
 // A stronger, pricier model the traveller can choose for the assistant ("Thorough"); also needs tool calling and images.
-// The default is Claude Sonnet 5.5, strong at tool use and planning; Gemini 4 Neon is refused for some accounts.
+// The default is GPT-6.1 Terra: close to Claude Sonnet 5.5 at tool use and planning for half the price per token, and
+// its repeated prompt (instructions and trip data) is cached between the steps of an answer.
 export function thoroughAssistantService() {
   const quick = assistantService();
-  const model = process.env.OPENROUTER_ASSISTANT_THOROUGH_MODEL || "anthropic/claude-sonnet-5.5";
+  const model = process.env.OPENROUTER_ASSISTANT_THOROUGH_MODEL || "openai/gpt-6.1-terra";
   return quick && model !== quick.model ? { provider: "openrouter" as const, model } : null;
 }

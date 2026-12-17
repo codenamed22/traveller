@@ -50,7 +50,7 @@ Set local values in an ignored `.env.local` at the project root. `.env.example` 
 | `GOOGLE_GENERATIVE_AI_API_KEY`, `GEMINI_MODEL` | Paid Gemini key and an available multimodal model supporting structured output |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | Optional extraction provider/model for text, links, and images; takes precedence over Gemini for these sources, never for YouTube |
 | `OPENROUTER_ASSISTANT_MODEL` | Optional model for the trip assistant's **Quick** mode and caption suggestions; it must support tool calling and images. Defaults to `OPENROUTER_MODEL` |
-| `OPENROUTER_ASSISTANT_THOROUGH_MODEL` | Optional stronger model offered as the assistant's **Thorough** mode; it must support tool calling and images. Defaults to `anthropic/claude-sonnet-5.5` |
+| `OPENROUTER_ASSISTANT_THOROUGH_MODEL` | Optional stronger model offered as the assistant's **Thorough** mode; it must support tool calling and images. Defaults to `openai/gpt-6.1-terra` |
 | `GEMINI_TIMING_MODEL` | Optional Search-grounded timing model; defaults to `gemini-2.5-flash-lite`, independently of the import model |
 | `DAILY_USAGE_LIMIT` | Per-account daily service-unit cap; default 200 |
 

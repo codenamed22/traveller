@@ -172,15 +172,15 @@ describe("trip assistant API", () => {
 
   it("answers with the thorough model when chosen, for six units and a longer reply", async () => {
     mocks.fetch.mockResolvedValueOnce(reply("Move the Anne Frank House to 14:00."));
-    const response = await POST(request({ provider: { provider: "openrouter", model: "anthropic/claude-sonnet-5.5" } }));
+    const response = await POST(request({ provider: { provider: "openrouter", model: "openai/gpt-6.1-terra" } }));
     expect(response.status).toBe(200);
     await response.text();
     const sent = JSON.parse(mocks.fetch.mock.calls[0][1].body);
-    expect(sent).toMatchObject({ model: "anthropic/claude-sonnet-5.5", max_tokens: 4000 });
+    expect(sent).toMatchObject({ model: "openai/gpt-6.1-terra", max_tokens: 4000 });
     expect(mocks.reserveUsage).toHaveBeenCalledWith("owner@example.com", 6, expect.any(String));
     // Another model can be configured; the default one is then refused.
     vi.stubEnv("OPENROUTER_ASSISTANT_THOROUGH_MODEL", "openai/strong-model");
-    expect((await POST(request({ provider: { provider: "openrouter", model: "anthropic/claude-sonnet-5.5" } }))).status).toBe(409);
+    expect((await POST(request({ provider: { provider: "openrouter", model: "openai/gpt-6.1-terra" } }))).status).toBe(409);
     expect(mocks.reserveUsage).toHaveBeenCalledTimes(1);
   });
 
