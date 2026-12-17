@@ -130,7 +130,7 @@ export function itineraryExport(journey: Journey, now = Temporal.Now.instant()):
         };
       });
       const planned = new Set(snapshot.schedule.days.flatMap((day) => day.visits.map((visit) => visit.stopId)));
-      return { ...base, planned: true, outOfDate: planningKey(snapshot.trip, plannedStopIds(snapshot.schedule.days)) !== planningKey(current, plannedStopIds(snapshot.schedule.days)), generatedAt: snapshot.schedule.generatedAt, days, notScheduled: [...snapshot.schedule.omitted.map((id) => { const fit = snapshot.schedule.squeezeIns?.find((squeeze) => squeeze.stopId === id); return { name: name(id), ...(fit ? { fits: squeezeInNote(snapshot.trip, fit) } : {}) }; }), ...current.stops.filter((stop) => !planned.has(stop.id) && !snapshot.schedule.omitted.includes(stop.id)).map((stop) => ({ name: stop.name }))] };
+      return { ...base, planned: true, outOfDate: planningKey(snapshot.trip, plannedStopIds(snapshot.schedule.days), snapshot.schedule.omitted) !== planningKey(current, plannedStopIds(snapshot.schedule.days), snapshot.schedule.omitted), generatedAt: snapshot.schedule.generatedAt, days, notScheduled: [...snapshot.schedule.omitted.map((id) => { const fit = snapshot.schedule.squeezeIns?.find((squeeze) => squeeze.stopId === id); return { name: name(id), ...(fit ? { fits: squeezeInNote(snapshot.trip, fit) } : {}) }; }), ...current.stops.filter((stop) => !planned.has(stop.id) && !snapshot.schedule.omitted.includes(stop.id)).map((stop) => ({ name: stop.name }))] };
     }),
   };
 }

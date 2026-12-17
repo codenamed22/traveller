@@ -6,7 +6,7 @@ import { ZodError } from "zod";
 import { Dialog } from "./Dialog";
 import { ConflictResolution, ProvisionalOutline } from "./ConflictResolution";
 import { VisitTimingFields } from "./VisitTiming";
-import { applyPlanningFixes, applyScheduleDurations, bookingConflicts, bookingTimeSuggestion, groupAllowedDays, isMustSee, mustSeePriority, planningPreferences, suggestDayTrips, tripSchema, type BookingTravelCheck, type DayGroup, type Place, type PlanningFix, type PlanningPreferences, type PlanningPreview, type PlanResult, type SavedPlan, type Stop, type Trip } from "@/lib/trip";
+import { applyPlanningFixes, applyScheduleDurations, bookingConflicts, bookingTimeSuggestion, groupAllowedDays, isMustSee, keepPlannedDays, mustSeePriority, planningPreferences, suggestDayTrips, tripSchema, type BookingTravelCheck, type DayGroup, type Place, type PlanningFix, type PlanningPreferences, type PlanningPreview, type PlanResult, type SavedPlan, type Stop, type Trip } from "@/lib/trip";
 import { validateSchedule } from "@/lib/schedule-validation";
 import { timingResultSchema, type TimingResult } from "@/lib/timing";
 import { alternativeGroups } from "@/lib/visit-slots";
@@ -44,6 +44,9 @@ export function PlanningDialog({ trip, canPlan, canResearch, onClose, onPreview,
   const [consent, setConsent] = useState(false);
   const [researchIds, setResearchIds] = useState<string[]>([]);
   const [timing, setTiming] = useState<TimingResult | null>(null);
+  // A replan keeps the accepted plan's places on their days unless the traveller lets them move.
+  const canKeepDays = Boolean(accepted?.days.length);
+  const [keepDays, setKeepDays] = useState(canKeepDays);
   const preferences = planningPreferences(draft);
   // Places kept for spare time are never planned, so they're listed apart, and needn't be on the map to plan.
   const planned = draft.stops.filter((stop) => !stop.spare);
@@ -98,10 +101,13 @@ export function PlanningDialog({ trip, canPlan, canResearch, onClose, onPreview,
     if (conflicts.length) return;
     setBusy("planning"); setError(""); setFixes([]);
     try {
-      const result = await onPreview(tripSchema.parse(candidate));
+      // The days are held only for this plan; the places stay flexible in the trip.
+      const held = keepDays && canKeepDays ? tripSchema.safeParse(keepPlannedDays(candidate, accepted)) : null;
+      if (held && !held.success) throw new Error("Places can't all keep their days. Untick Keep planned places on their days.");
+      const result = await onPreview(held?.data ?? tripSchema.parse(candidate));
       if (result.status === "provisional") { setPreview(result); setStage("preview"); return; }
       if (!result.verified) throw new Error("This route has not passed travel-time checks. Adjust preferences and try again.");
-      const issues = validateSchedule(candidate, result.schedule, undefined, result.places);
+      const issues = validateSchedule(held?.data ?? candidate, result.schedule, undefined, result.places);
       if (issues.length) throw new Error(issues.join(" "));
       setPreview(result); setStage("preview");
       onDraft?.(applyScheduleDurations(candidate, result.schedule), result);
@@ -163,6 +169,7 @@ export function PlanningDialog({ trip, canPlan, canResearch, onClose, onPreview,
             <label className="field">Transit preference<select value={preferences.transitPreference} onChange={(event) => editPreferences({ transitPreference: event.target.value as PlanningPreferences["transitPreference"] })}><option value="DEFAULT">Google recommended</option><option value="LESS_WALKING">Less walking</option><option value="FEWER_TRANSFERS">Fewer transfers</option></select></label>
             <label className="field">Standalone walking leg limit (min, always max 1.5 km)<input type="number" min={5} max={180} placeholder="No limit" value={preferences.maxWalkMinutes ?? ""} onChange={(event) => editPreferences({ maxWalkMinutes: event.target.value === "" ? null : Number(event.target.value) })} /></label>
             <label className="checkbox"><input type="checkbox" checked={draft.returnToHotel} onChange={(event) => edit({ returnToHotel: event.target.checked })} />Return to hotel each day</label>
+            {canKeepDays && <label className="checkbox"><input type="checkbox" checked={keepDays} onChange={(event) => { setKeepDays(event.target.checked); setPreview(null); }} />Keep planned places on their days</label>}
           </div>
         </div>
         <div className="planning-section">

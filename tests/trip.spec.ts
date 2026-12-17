@@ -1550,7 +1550,8 @@ test("replanning keeps a draft to copy, print and use later, leaving the accepte
   page.on("pageerror", (error) => errors.push(error.message));
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await context.addInitScript(() => { window.print = () => undefined; });
-  await page.route("**/api/plan", async (route) => route.fulfill({ json: previewFixture(route.request().postDataJSON().trip as Trip) }));
+  const submitted: Trip[] = [];
+  await page.route("**/api/plan", async (route) => { const trip = route.request().postDataJSON().trip as Trip; submitted.push(trip); await route.fulfill({ json: previewFixture(trip) }); });
   const backup = async (name: string) => {
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download trip backup" }).click();
@@ -1560,6 +1561,7 @@ test("replanning keeps a draft to copy, print and use later, leaving the accepte
   };
   await openPlanningTrip(page);
   const dialog = page.getByRole("dialog", { name: "Plan my days" });
+  await expect(dialog.getByLabel("Keep planned places on their days")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Optimize preview" }).click();
   await expect(dialog.getByLabel("Changes from the current plan")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Use this plan" }).click();
@@ -1570,8 +1572,11 @@ test("replanning keeps a draft to copy, print and use later, leaving the accepte
   // A new suggestion says what it changes, copies as text, and waits as a draft once the dialog closes.
   await page.getByRole("button", { name: "Plan my days", exact: true }).first().click();
   await dialog.getByLabel("Visit minutes for Luxembourg Gardens").fill("80");
+  // A replan holds the planned places to their days, for that plan only.
+  await expect(dialog.getByLabel("Keep planned places on their days")).toBeChecked();
   await dialog.getByRole("button", { name: "Optimize preview" }).click();
   await expect(dialog.getByLabel("Changes from the current plan")).toContainText("Luxembourg Gardens: 45 → 80 min");
+  expect(submitted.at(-1)!.stops.map((stop) => [stop.name, stop.day])).toEqual([["Louvre Museum", 0], ["Luxembourg Gardens", 0]]);
   await dialog.getByRole("button", { name: "Copy", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "Copied" })).toBeVisible();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
@@ -1582,6 +1587,7 @@ test("replanning keeps a draft to copy, print and use later, leaving the accepte
   const waiting = await backup("draft-waiting.json");
   expect(waiting.trip.stops[1].duration).toBe(45);
   expect(waiting.journey.drafts[waiting.trip.id].plan.snapshot.trip.stops[1].duration).toBe(80);
+  expect(waiting.journey.drafts[waiting.trip.id].plan.snapshot.trip.stops[1].day).toBeNull();
 
   // Reviewed later, it prints as a draft and becomes the plan only when used.
   await bar.getByRole("button", { name: "Review" }).click();
@@ -1600,12 +1606,16 @@ test("replanning keeps a draft to copy, print and use later, leaving the accepte
   await expect(bar).toHaveCount(0);
   const used = await backup("draft-used.json");
   expect(used.trip.stops[1].duration).toBe(80);
+  expect(used.trip.stops[1].day).toBeNull();
   expect(used.journey.drafts).toBeUndefined();
 
   // A draft made before later edits to the city can't be used; it can be replanned or discarded.
   await page.getByRole("button", { name: "Plan my days", exact: true }).first().click();
   await dialog.getByLabel("Visit minutes for Luxembourg Gardens").fill("60");
+  // Unticked, the planner may move them.
+  await dialog.getByLabel("Keep planned places on their days").uncheck();
   await dialog.getByRole("button", { name: "Optimize preview" }).click();
+  expect(submitted.at(-1)!.stops.map((stop) => stop.day)).toEqual([0, null]);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByLabel("Day starts").fill("08:00");
   await expect(bar).toContainText("Draft plan · out of date");
@@ -2088,13 +2098,20 @@ test("trip mode offers places for spare time and goes to one next by replanning 
   // Kept for spare time, it's not planned, so the plan is current again.
   await page.getByRole("button", { name: /^Itinerary/ }).click();
   await expect(page.getByText("This itinerary is out of date.", { exact: false })).toHaveCount(0);
+  // So is the market the plan left out.
+  await page.getByRole("button", { name: /^Places/ }).click();
+  await page.locator(".stop-summary", { hasText: "Market" }).click();
+  await page.locator(".stop-item", { hasText: "Market" }).getByLabel("Spare time only").check();
+  await page.getByRole("button", { name: /^Itinerary/ }).click();
+  await expect(page.getByText("This itinerary is out of date.", { exact: false })).toHaveCount(0);
   // Plan my days lists it apart from the visits to plan, where it can be made a visit again.
   await page.getByRole("button", { name: "Plan my days", exact: true }).first().click();
   const planning = page.getByRole("dialog", { name: "Plan my days", exact: true });
   await expect(planning.getByLabel("Visit minutes for Coffee")).toBeVisible();
   await expect(planning.getByLabel("Visit minutes for Garden")).toHaveCount(0);
-  await planning.getByText("Extras (1)").click();
+  await planning.getByText("Extras (2)").click();
   await expect(planning.getByLabel("Spare time only for Garden")).toBeChecked();
+  await expect(planning.getByLabel("Spare time only for Market")).toBeChecked();
   await planning.getByRole("button", { name: "Close dialog" }).click();
 
   if (mobile) await page.getByRole("button", { name: "Today's plan" }).click();

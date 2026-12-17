@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { recoveryPlanKey } from "./day-recovery";
-import { aboutLines, applyScheduleDurations, persistedPlan, planningKey, planningTrip, plannedStopIds, arrivalTimes, withMeasuredTransfers, bookingConflictDetails, changeStartDate, dayEnd, dayStart, departureTimes, directDeparture, endpointKey, returnDeadline, tripForDay, durationChoices, formatMinute, minuteAt, newStop, newTrip, resolvePlanningConstraints, stopSchema, suggestDayTrips, tripSchema, tripDate, type Schedule } from "./trip";
+import { aboutLines, applyScheduleDurations, keepPlannedDays, persistedPlan, planningKey, planningTrip, plannedStopIds, arrivalTimes, withMeasuredTransfers, bookingConflictDetails, changeStartDate, dayEnd, dayStart, departureTimes, directDeparture, endpointKey, returnDeadline, tripForDay, durationChoices, formatMinute, minuteAt, newStop, newTrip, resolvePlanningConstraints, stopSchema, suggestDayTrips, tripSchema, tripDate, type Schedule } from "./trip";
 import { validateSchedule } from "./schedule-validation";
 
 describe("trip constraints", () => {
@@ -221,6 +221,34 @@ describe("planning key", () => {
     // Kept for spare time, it's optional.
     expect(stopSchema.safeParse({ ...lassi, optional: false }).success).toBe(false);
     expect(stopSchema.safeParse(lassi).success).toBe(true);
+  });
+
+  it("keeps a plan current when a place it left out is kept for spare time, but not one it planned", () => {
+    const charminar = { ...newStop("Charminar"), placeId: "g-charminar" };
+    const lassi = { ...newStop("Lassi stall"), placeId: "g-lassi", optional: true };
+    const city = { ...newTrip(), city: "Hyderabad", hotel: "Taj Krishna", timeZone: "Asia/Kolkata", stops: [charminar, lassi] };
+    const kept = { ...city, stops: [charminar, { ...lassi, spare: true as const }] };
+    // Lassi was left out of the plan.
+    const planned = new Set([charminar.id]);
+    expect(planningKey(kept, planned, [lassi.id])).toBe(planningKey(city, planned, [lassi.id]));
+    expect(planningKey(kept, planned)).not.toBe(planningKey(city, planned));
+    // Other changes to it still count, and so does keeping a planned place for spare time.
+    expect(planningKey({ ...kept, stops: [charminar, { ...lassi, spare: true as const, duration: 15 }] }, planned, [lassi.id])).not.toBe(planningKey(city, planned, [lassi.id]));
+    expect(planningKey(kept, new Set([charminar.id, lassi.id]), [])).not.toBe(planningKey(city, new Set([charminar.id, lassi.id]), []));
+  });
+
+  it("holds each flexible place the plan includes to its planned day, for a replan", () => {
+    const museum = newStop("Museum"), market = newStop("Market"), booked = { ...newStop("Show"), day: 2, fixedTime: "19:00" };
+    const chosen = { ...newStop("Bakery"), day: 0 }, left = { ...newStop("Café"), optional: true };
+    const spare = { ...newStop("Garden"), optional: true, spare: true as const }, gone = newStop("Far fort");
+    const trip = { ...newTrip(), days: 3, stops: [museum, market, booked, chosen, left, spare, gone],
+      dayGroups: [{ id: crypto.randomUUID(), name: "Fort trip", stopIds: [gone.id], allowedDays: [1], exclusive: false }] };
+    const plan = { days: [{ day: 0, stopIds: [museum.id] }, { day: 1, stopIds: [chosen.id, market.id] }, { day: 2, stopIds: [booked.id, spare.id, gone.id] }] };
+    const held = keepPlannedDays(trip, plan);
+    expect(held.stops.map((stop) => stop.day)).toEqual([0, 1, 2, 0, null, null, null]);
+    expect(trip.stops.map((stop) => stop.day)).toEqual([null, null, 2, 0, null, null, null]);
+    expect(keepPlannedDays(trip, null)).toBe(trip);
+    expect(keepPlannedDays({ ...trip, days: 1 }, plan).stops[1].day).toBeNull();
   });
 
   it("keeps an itinerary current when a place it includes becomes a must-see, but not one it left out", () => {

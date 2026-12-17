@@ -325,7 +325,8 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
   const savedRecovery = execution?.remaining?.snapshot;
   // The same places as when `plannedFor` was worked out: the itinerary's, and today's adjusted plan.
   const planned = plannedStopIds(result?.schedule.days, savedRecovery ? [savedRecovery.day] : undefined);
-  const stale = savedRecovery ? planningKey(savedRecovery.trip, planned) !== planningKey(trip, planned) : Boolean(result && (plannedFor || planningKey(savedPlan?.snapshot?.trip, planned)) !== planningKey(trip, planned));
+  const omitted = result?.schedule.omitted ?? [];
+  const stale = savedRecovery ? planningKey(savedRecovery.trip, planned, omitted) !== planningKey(trip, planned, omitted) : Boolean(result && (plannedFor || planningKey(savedPlan?.snapshot?.trip, planned, omitted)) !== planningKey(trip, planned, omitted));
   const dayStopIds = savedPlan?.days.find((entry) => entry.day === day)?.stopIds ?? baselineDay?.visits.map((visit) => visit.stopId) ?? execution?.baselineStopIds;
   const progress = execution ?? newDayProgress(trip, day, dayStopIds ?? []);
   function formatActual(minute: number) {
@@ -789,7 +790,7 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
       const kept = withSparePlaces(snapshot.places, candidate, places);
       const accepted = persistedPlan(snapshot.schedule, candidate, kept);
       editVersion.current += 1; setTrip(candidate);
-      setResult({ schedule: snapshot.schedule, places: kept, verified: true }); setPlaces(kept); setPlannedFor(planningKey(candidate, plannedStopIds(snapshot.schedule.days))); setTab("itinerary"); setDay(0);
+      setResult({ schedule: snapshot.schedule, places: kept, verified: true }); setPlaces(kept); setPlannedFor(planningKey(candidate, plannedStopIds(snapshot.schedule.days), snapshot.schedule.omitted)); setTab("itinerary"); setDay(0);
       setJourney((current) => withoutDraft({ ...current, plans: { ...current.plans, [trip.id]: accepted } }, trip.id));
       setDraftOpen(false); setDraftError(""); setError(""); setNotice("Itinerary updated. Check venue hours and ticket conditions before departure.");
     } catch (cause) { setDraftError(cause instanceof ZodError ? cause.issues[0].message : cause instanceof Error ? cause.message : "Couldn't use this draft."); }
@@ -949,7 +950,7 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
           if (refreshPreview.tripKey !== planningKey(trip) || refreshPreview.planKey !== JSON.stringify(savedPlan) || validateSchedule(trip, refreshPreview.result.schedule, undefined, refreshPreview.result.places).length) { setError("The trip changed. Refresh again before accepting new timings."); return; }
           const accepted = persistedPlan(refreshPreview.result.schedule, trip, withSparePlaces(refreshPreview.result.places, trip, places));
           setJourney((current) => ({ ...current, plans: { ...current.plans, [trip.id]: accepted } }));
-          setResult(refreshPreview.result); setPlaces(withSparePlaces(refreshPreview.result.places, trip, places)); setPlannedFor(planningKey(trip, plannedStopIds(refreshPreview.result.schedule.days)));
+          setResult(refreshPreview.result); setPlaces(withSparePlaces(refreshPreview.result.places, trip, places)); setPlannedFor(planningKey(trip, plannedStopIds(refreshPreview.result.schedule.days), refreshPreview.result.schedule.omitted));
           setRefreshOpen(false); setRefreshPreview(null); setError(""); setNotice("Travel times updated.");
         }}><Check size={16} />Use refreshed times</button>}
         {!busy && !refreshPreview && <button className="button secondary" onClick={() => { setRefreshOpen(false); setPlanningOpen(true); }}><Route size={16} />Replan itinerary</button>}
@@ -961,7 +962,7 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
       const acceptedPlan = response ? persistedPlan(response.schedule, candidate, withSparePlaces(response.places, candidate, places)) : undefined;
       editVersion.current += 1; setTrip(candidate);
       if (response) {
-        setResult(response); setPlaces(withSparePlaces(response.places, candidate, places)); setPlannedFor(planningKey(candidate, plannedStopIds(response.schedule.days))); setTab("itinerary"); setDay(0);
+        setResult(response); setPlaces(withSparePlaces(response.places, candidate, places)); setPlannedFor(planningKey(candidate, plannedStopIds(response.schedule.days), response.schedule.omitted)); setTab("itinerary"); setDay(0);
         setJourney((current) => withoutDraft({ ...current, plans: { ...current.plans, [trip.id]: acceptedPlan! } }, trip.id));
       }
       setPlanningOpen(false); setError(""); setNotice(response ? "Itinerary updated. Check venue hours and ticket conditions before departure." : "Planning preferences updated.");

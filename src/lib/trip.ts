@@ -364,11 +364,18 @@ export function durationChoices(duration: number, rule: DurationRule): number[] 
 // order (as a city has right after its first plan, before the database reorders them) still match.
 // `planned` holds the places an itinerary already includes: making one of them a must-see, or not, leaves the
 // itinerary as it is. Marking a place it left out may change it, so that still counts.
-export function planningKey(trip: Trip | undefined, planned: ReadonlySet<string> = new Set()) {
+// `omitted` holds the places the itinerary left out: keeping one of them for spare time, or not, changes nothing.
+export function planningKey(trip: Trip | undefined, planned: ReadonlySet<string> = new Set(), omitted: readonly string[] = []) {
   if (!trip) return "";
   const parsed = tripSchema.safeParse(trip);
+  const checked = parsed.success ? parsed.data : trip;
   // Places kept for spare time aren't planned, so adding one leaves the plan as it is.
-  const canonical = planningTrip(parsed.success ? parsed.data : trip);
+  const canonical = planningTrip(omitted.length ? { ...checked, stops: checked.stops.map((stop) => {
+    if (!stop.spare || !omitted.includes(stop.id)) return stop;
+    const { spare, ...rest } = stop;
+    void spare;
+    return rest;
+  }) } : checked);
   return JSON.stringify({ ...canonical, stops: canonical.stops.map(({ note, about, ...stop }) => {
     void note; void about;
     if (!planned.has(stop.id)) return stop;
@@ -386,6 +393,19 @@ export function planningTrip(trip: Trip): Trip {
     ...trip, stops: trip.stops.filter((stop) => !spare.has(stop.id)),
     ...(trip.dayGroups ? { dayGroups: trip.dayGroups.map((group) => ({ ...group, stopIds: group.stopIds.filter((id) => !spare.has(id)) })).filter((group) => group.stopIds.length) } : {}),
   };
+}
+
+// The trip with each flexible place the accepted plan includes held to its planned day, so a replan fits in what
+// changed and moves nothing else. A place on a day trip is held only to a day its group allows.
+export function keepPlannedDays(trip: Trip, plan: { days: { day: number; stopIds: string[] }[] } | null | undefined): Trip {
+  if (!plan?.days.length) return trip;
+  const days = new Map(plan.days.flatMap(({ day, stopIds }) => stopIds.map((id) => [id, day] as const)));
+  return { ...trip, stops: trip.stops.map((stop) => {
+    const day = days.get(stop.id);
+    if (day === undefined || stop.day !== null || stop.spare || day >= trip.days) return stop;
+    if (trip.dayGroups?.some((group) => group.stopIds.includes(stop.id) && !group.allowedDays.includes(day))) return stop;
+    return { ...stop, day };
+  }) };
 }
 
 export function plannedStopIds(...days: ({ visits: { stopId: string }[] }[] | undefined)[]) {

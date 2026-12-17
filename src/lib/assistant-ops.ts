@@ -74,9 +74,9 @@ export function checkedPlaces(operations: Operation[], known: KnownPlace[]): Ope
 export type ApplyResult = { journey: Journey; changes: string[]; warnings: string[]; staleCities: string[]; errors: string[] };
 
 const dayText = (value: number | null) => value === null ? "Flexible" : `Day ${value + 1}`;
-const outOfDate = (snapshot: { trip: Trip; schedule: { days: { visits: { stopId: string }[] }[] } }, trip: Trip) => {
+const outOfDate = (snapshot: { trip: Trip; schedule: { days: { visits: { stopId: string }[] }[]; omitted: string[] } }, trip: Trip) => {
   const planned = plannedStopIds(snapshot.schedule.days);
-  return planningKey(snapshot.trip, planned) !== planningKey(trip, planned);
+  return planningKey(snapshot.trip, planned, snapshot.schedule.omitted) !== planningKey(trip, planned, snapshot.schedule.omitted);
 };
 const modeText = { AUTO: "Auto", WALK: "Walk", TRANSIT: "Transit" } as const;
 const modes = { auto: "AUTO", walk: "WALK", transit: "TRANSIT" } as const;

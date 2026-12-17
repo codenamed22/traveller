@@ -27,7 +27,7 @@ export function tripModeDays(cities: Trip[], plans: Record<string, SavedPlan>, e
     if (!snapshot) return [];
     const today = cityToday(city, now);
     const planned = plannedStopIds(snapshot.schedule.days);
-    const stale = planningKey(snapshot.trip, planned) !== planningKey(city, planned);
+    const stale = planningKey(snapshot.trip, planned, snapshot.schedule.omitted) !== planningKey(city, planned, snapshot.schedule.omitted);
     return snapshot.schedule.days.map((planned) => {
       let date: string;
       try { date = tripDate(city, planned.day); } catch { date = planned.date; }
