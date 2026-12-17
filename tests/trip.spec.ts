@@ -2088,6 +2088,14 @@ test("trip mode offers places for spare time and goes to one next by replanning 
   // Kept for spare time, it's not planned, so the plan is current again.
   await page.getByRole("button", { name: /^Itinerary/ }).click();
   await expect(page.getByText("This itinerary is out of date.", { exact: false })).toHaveCount(0);
+  // Plan my days lists it apart from the visits to plan, where it can be made a visit again.
+  await page.getByRole("button", { name: "Plan my days", exact: true }).first().click();
+  const planning = page.getByRole("dialog", { name: "Plan my days", exact: true });
+  await expect(planning.getByLabel("Visit minutes for Coffee")).toBeVisible();
+  await expect(planning.getByLabel("Visit minutes for Garden")).toHaveCount(0);
+  await planning.getByText("Extras (1)").click();
+  await expect(planning.getByLabel("Spare time only for Garden")).toBeChecked();
+  await planning.getByRole("button", { name: "Close dialog" }).click();
 
   if (mobile) await page.getByRole("button", { name: "Today's plan" }).click();
   else await page.getByRole("button", { name: "Trip mode" }).click();

@@ -23,6 +23,8 @@ describe("trip constraints", () => {
     expect(suggestDayTrips({ ...trip, stops: [...stops, ...amsterdam] }, withoutHotel)).toEqual([{ name: "Utrecht", stopIds: stops.slice(1, 4).map((stop) => stop.id), distanceKm: 34, from: "places" }]);
     expect(suggestDayTrips({ ...trip, dayGroups: [{ id: crypto.randomUUID(), name: "Utrecht", stopIds: [stops[1].id], allowedDays: [0], exclusive: true }] }, places)[0].stopIds).toEqual(stops.slice(2, 4).map((stop) => stop.id));
     expect(suggestDayTrips(trip, {})).toEqual([]);
+    // Places kept for spare time are never planned, so never suggested for a day trip.
+    expect(suggestDayTrips({ ...trip, stops: stops.map((stop, index) => index === 1 || index === 2 ? { ...stop, optional: true, spare: true as const } : stop) }, places)).toEqual([]);
     expect(trip).toEqual(original);
   });
   it("validates explicit day groups and independently rejects split or mixed exclusive days", () => {

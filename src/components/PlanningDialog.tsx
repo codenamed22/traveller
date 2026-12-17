@@ -45,8 +45,11 @@ export function PlanningDialog({ trip, canPlan, canResearch, onClose, onPreview,
   const [researchIds, setResearchIds] = useState<string[]>([]);
   const [timing, setTiming] = useState<TimingResult | null>(null);
   const preferences = planningPreferences(draft);
-  const unconfirmed = draft.stops.filter((stop) => !stop.placeId).map((stop) => stop.name);
-  const confirmed = Boolean(draft.hotelPlaceId && draft.stops.length && !unconfirmed.length);
+  // Places kept for spare time are never planned, so they're listed apart, and needn't be on the map to plan.
+  const planned = draft.stops.filter((stop) => !stop.spare);
+  const extras = draft.stops.filter((stop) => stop.spare);
+  const unconfirmed = planned.filter((stop) => !stop.placeId).map((stop) => stop.name);
+  const confirmed = Boolean(draft.hotelPlaceId && planned.length && !unconfirmed.length);
   let conflicts: string[] = [];
   const suggestions = new Map<string, string>();
   const dayTripSuggestions = suggestDayTrips(draft, places);
@@ -171,14 +174,14 @@ export function PlanningDialog({ trip, canPlan, canResearch, onClose, onPreview,
             <label className="field">Assumed travel each way (min), only if Google has no route<input type="number" min={5} max={240} placeholder="Not set" aria-label={`Assumed travel minutes for ${group.name}`} value={group.assumedTravelMinutes ?? ""} onChange={(event) => editGroup(group.id, { assumedTravelMinutes: event.target.value === "" ? undefined : Number(event.target.value) })} /></label>
             <fieldset className="planning-inputs"><legend>Eligible days</legend><div className="planning-visit-options">{Array.from({ length: draft.days }, (_, day) => <label className="checkbox" key={day}><input type="checkbox" aria-label={`Day ${day + 1} allowed for ${group.name}`} checked={group.allowedDays.includes(day)} onChange={(event) => editGroup(group.id, { allowedDays: event.target.checked ? [...group.allowedDays, day].sort((left, right) => left - right) : group.allowedDays.filter((allowed) => allowed !== day) })} />Day {day + 1}</label>)}</div></fieldset>
             {(() => { const held = pinnedDays(group); return held && <p className="notice" role="status">{held.pinned.length === 1 ? `${held.pinned[0].name} is` : `${held.pinned.length} of its places are`} set to Day {held.days.join(" and Day ")}, so {group.name || "this day trip"} can only go on {held.days.length === 1 ? `Day ${held.days[0]}` : "one of those days"}. <button className="text-button" type="button" onClick={() => releaseGroup(group)}>Let the planner pick the day</button></p>; })()}
-            <details className="research-evidence" open><summary>Visits ({group.stopIds.length})</summary><div className="form-grid">{draft.stops.map((stop) => <label className="checkbox" key={stop.id}><input type="checkbox" aria-label={`Include ${stop.name} in ${group.name}`} checked={group.stopIds.includes(stop.id)} disabled={draft.dayGroups!.some((other) => other.id !== group.id && other.stopIds.includes(stop.id))} onChange={(event) => editGroup(group.id, { stopIds: event.target.checked ? [...group.stopIds, stop.id] : group.stopIds.filter((id) => id !== stop.id) })} /><span>{stop.name}{stop.day !== null && <small className="quiet"> / Day {stop.day + 1}{stop.fixedTime ? `, ${stop.fixedTime}` : ""}</small>}</span></label>)}</div></details>
+            <details className="research-evidence" open><summary>Visits ({group.stopIds.length})</summary><div className="form-grid">{draft.stops.filter((stop) => !stop.spare || group.stopIds.includes(stop.id)).map((stop) => <label className="checkbox" key={stop.id}><input type="checkbox" aria-label={`Include ${stop.name} in ${group.name}`} checked={group.stopIds.includes(stop.id)} disabled={draft.dayGroups!.some((other) => other.id !== group.id && other.stopIds.includes(stop.id))} onChange={(event) => editGroup(group.id, { stopIds: event.target.checked ? [...group.stopIds, stop.id] : group.stopIds.filter((id) => id !== stop.id) })} /><span>{stop.name}{stop.day !== null && <small className="quiet"> / Day {stop.day + 1}{stop.fixedTime ? `, ${stop.fixedTime}` : ""}</small>}</span></label>)}</div></details>
           </div>)}
-          <button className="button secondary" type="button" disabled={!draft.stops.some((stop) => !draft.dayGroups?.some((group) => group.stopIds.includes(stop.id)))} onClick={() => edit({ dayGroups: [...draft.dayGroups ?? [], { id: crypto.randomUUID(), name: "Day trip", stopIds: [], allowedDays: Array.from({ length: draft.days }, (_, day) => day), exclusive: true }] })}><Plus size={15} />Add day trip</button>
+          <button className="button secondary" type="button" disabled={!planned.some((stop) => !draft.dayGroups?.some((group) => group.stopIds.includes(stop.id)))} onClick={() => edit({ dayGroups: [...draft.dayGroups ?? [], { id: crypto.randomUUID(), name: "Day trip", stopIds: [], allowedDays: Array.from({ length: draft.days }, (_, day) => day), exclusive: true }] })}><Plus size={15} />Add day trip</button>
           {!validated.success && !!draft.dayGroups?.length && <p className="notice warning" role="alert">{validated.error.issues[0].message}</p>}
         </div>
         <div className="planning-section">
           <h3 id="planning-visits" tabIndex={-1}>Visits</h3>
-          {draft.stops.map((stop) => {
+          {planned.map((stop) => {
             const recommendation = timing?.recommendations.find((item) => item.stopId === stop.id);
             const suggestedTime = suggestions.get(stop.id);
             return <div className="planning-visit" key={stop.id}>
@@ -200,6 +203,7 @@ export function PlanningDialog({ trip, canPlan, canResearch, onClose, onPreview,
               {recommendation && timing && <div className="timing-suggestion"><strong>Suggested: {recommendation.duration} min</strong><p>{recommendation.reason}</p>{recommendation.bestTime && <p>Time-of-day guidance: {recommendation.bestTime}</p>}{recommendation.preferredTimeWindow && <p>Flexible range: {recommendation.preferredTimeWindow.start}–{recommendation.preferredTimeWindow.end}</p>}<div className="timing-links">{recommendation.sourceIndexes.map((index) => timing.sources[index] && <a key={index} href={timing.sources[index].url} target="_blank" rel="noopener noreferrer">{timing.sources[index].title}<ArrowUpRight size={12} /></a>)}</div>{recommendation.preferredTimeWindow && <button className="text-button" onClick={() => editStop(stop.id, { preferredTimeWindow: { ...recommendation.preferredTimeWindow!, sources: [...new Set(recommendation.sourceIndexes.map((index) => timing.sources[index].url))] } })}><Check size={14} />Use this time window</button>}<button className="text-button" onClick={() => editStop(stop.id, { duration: recommendation.duration })}><Check size={14} />Use {recommendation.duration} min for {stop.name}</button></div>}
             </div>;
           })}
+          {extras.length > 0 && <details className="research-evidence"><summary>Extras ({extras.length})</summary><div className="form-grid">{extras.map((stop) => <label className="checkbox" key={stop.id}><input type="checkbox" aria-label={`Spare time only for ${stop.name}`} checked onChange={() => editStop(stop.id, { spare: undefined })} /><span>{stop.name}{stop.day !== null && <small className="quiet"> / Day {stop.day + 1}</small>}</span></label>)}</div></details>}
         </div>
         <div className="planning-section timing-research">
           <h3>Timing guidance <span>{researchIds.length}/5 selected</span></h3>

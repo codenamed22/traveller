@@ -206,7 +206,9 @@ export type Place = { id: string; name: string; address: string; location: { lat
 
 export type DayTripSuggestion = { name: string; stopIds: string[]; distanceKm: number; from: "hotel" | "places" };
 
-export function suggestDayTrips(trip: Trip, places: Record<string, Pick<Place, "location"> & Partial<Pick<Place, "address">>> = {}, minDistanceKm = 15, linkKm = 5): DayTripSuggestion[] {
+export function suggestDayTrips(input: Trip, places: Record<string, Pick<Place, "location"> & Partial<Pick<Place, "address">>> = {}, minDistanceKm = 15, linkKm = 5): DayTripSuggestion[] {
+  // Places kept for spare time are never planned, so never grouped either.
+  const trip = planningTrip(input);
   const located = trip.stops.flatMap((stop) => { const location = places[stop.id]?.location ?? stop.location; return location ? [location] : []; });
   const median = (values: number[]) => values.sort((left, right) => left - right)[Math.floor(values.length / 2)];
   const known = places.hotel?.location ?? trip.hotelLocation;
