@@ -387,7 +387,8 @@ export async function recoverDayWithGoogle(request: RecoveryRequest, signal?: Ab
     if (request.preferredRoute && !(await fresh("current", request.preferredRoute.to, departure)).some((edge) => liveRouteKey(edge) === request.preferredRoute!.key)) return { ...base, status: "unresolved", checkedAt: new Date().toISOString(), message: "The selected next route is no longer available. Refresh it or clear the preference; your plan was kept." };
     const nodes = ["current", ...pending];
     const jobs = nodes.flatMap((from, index) => {
-      const targets = [...new Set([...(request.trip.returnToHotel ? ["hotel"] : []), ...(request.preferredRoute && from === "current" ? [request.preferredRoute.to] : []), ...pending.filter((id) => id !== from).sort((left, right) => {
+      // A place added to go to next is the only way on from here.
+      const targets = from === "current" && request.addFirst && request.add ? [request.add] : [...new Set([...(request.trip.returnToHotel ? ["hotel"] : []), ...(request.preferredRoute && from === "current" ? [request.preferredRoute.to] : []), ...pending.filter((id) => id !== from).sort((left, right) => {
         const source = from === "current" ? request.origin.location ?? (request.origin.id === "hotel" ? request.trip.hotelLocation : request.trip.stops.find((stop) => stop.id === request.origin.id)?.location) : request.trip.stops.find((stop) => stop.id === from)?.location;
         const distance = (id: string) => { const target = request.trip.stops.find((stop) => stop.id === id)?.location; return source && target ? Math.hypot(source.lat - target.lat, source.lng - target.lng) : Math.abs(pending.indexOf(id) - index); };
         return distance(left) - distance(right);
@@ -426,7 +427,7 @@ export async function recoverDayWithGoogle(request: RecoveryRequest, signal?: Ab
       try {
         const started = performance.now();
         let schedule: Schedule;
-        try { schedule = await solveTrip(single, edges.filter((edge) => edge.from !== "current" || !request.preferredRoute || edge.to === request.preferredRoute.to && liveRouteKey(edge) === request.preferredRoute.key).map((edge) => ({ ...edge, day: 0 })), Math.max(0.01, (5000 - solverMilliseconds) / 1000 / (variants.length - variants.indexOf(label))), { boundary: { startId: "current", startMinute: Math.ceil(departure) } }); }
+        try { schedule = await solveTrip(single, edges.filter((edge) => edge.from !== "current" || ((!request.preferredRoute || edge.to === request.preferredRoute.to && liveRouteKey(edge) === request.preferredRoute.key) && (!request.addFirst || edge.to === request.add))).map((edge) => ({ ...edge, day: 0 })), Math.max(0.01, (5000 - solverMilliseconds) / 1000 / (variants.length - variants.indexOf(label))), { boundary: { startId: "current", startMinute: Math.ceil(departure) } }); }
         finally { solverMilliseconds += performance.now() - started; }
         let day = { ...schedule.days[0], day: request.day, visits: schedule.days[0].visits.map((visit) => ({ ...visit, leg: { ...visit.leg, day: request.day } })), ...(schedule.days[0].returnLeg ? { returnLeg: { ...schedule.days[0].returnLeg, day: request.day } } : {}) };
         const durations = Object.fromEntries(day.visits.map((visit) => [visit.stopId, Math.round(visit.end - visit.start)]));

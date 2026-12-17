@@ -127,6 +127,17 @@ describe("day recovery", () => {
     // Leaving the added place out is a missing visit unless skipping it was approved.
     const without = { ...option, day: { ...option.day, visits: option.day.visits.filter((visit) => visit.stopId !== park.id).map((visit, index, all) => ({ ...visit, leg: leg(index ? all[index - 1].stopId : "current", visit.stopId) })) } };
     expect(validateDayRecovery(request, without)).toContain("A remaining visit is missing.");
+    // Going there next: the replan has to start with it, and needs it to be the place added.
+    expect(validateDayRecovery({ ...request, addFirst: true }, option)).toContain("The added place isn't next.");
+    const next: RecoveryOption = { ...option, day: { ...option.day, visits: [
+      { stopId: park.id, start: 730, end: 760, leg: leg("current", park.id) },
+      { stopId: coffee, start: 770, end: 815, leg: leg(park.id, coffee) },
+      { stopId: museum, start: 840, end: 900, leg: leg(coffee, museum) },
+      { stopId: canal, start: 910, end: 955, leg: leg(museum, canal) },
+    ] } };
+    expect(validateDayRecovery({ ...request, addFirst: true }, next)).toEqual([]);
+    expect(recoveryInputErrors({ ...request, addFirst: true }, now)).toEqual([]);
+    expect(recoveryInputErrors({ ...request, add: undefined, addFirst: true }, now)).toContain("Choose the place to go to next.");
     const applied = applyDayRecovery(request.progress, option, undefined, park.id);
     expect(applied.added).toEqual([park.id]);
     expect(dayMembers(request.stopIds, applied)).toEqual([...request.stopIds, park.id]);

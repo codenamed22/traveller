@@ -2043,7 +2043,7 @@ test("trip mode shows a meal the plan leaves out as it comes up, with places nea
   await expect(lunch).toHaveCount(0);
 });
 
-test("trip mode offers places for spare time and adds one to today by replanning the day", async ({ page }, testInfo) => {
+test("trip mode offers places for spare time and goes to one next by replanning the day", async ({ page }, testInfo) => {
   // 10:00 in Paris on the first day.
   await page.clock.install({ time: new Date("2026-10-13T08:00:00Z") });
   const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
@@ -2065,11 +2065,12 @@ test("trip mode offers places for spare time and adds one to today by replanning
   await page.route("**/api/day-recovery", async (route) => {
     const body = route.request().postDataJSON() as RecoveryRequest; requests.push(body);
     const departure = Math.ceil(recoveryMinute(body.trip, body.day, body.departureAt));
+    // The garden first, as asked, then the booking, with coffee moved after it.
     const result: RecoveryResult = { status: "recovery-checked", context: recoveryContext(body), departureAt: body.departureAt, checkedAt: "2026-10-13T08:00:00Z", options: [{ label: "Keep every visit", skipped: [], durations: { [coffee.id]: 45, [garden.id]: 30, [museum.id]: 90 }, day: { day: 0, date: trip.startDate, visits: [
-      { stopId: coffee.id, start: departure + 5, end: departure + 50, leg: walk("current", coffee.id, 5) },
-      { stopId: museum.id, start: at(11, 30), end: at(13), leg: walk(coffee.id, museum.id, 20) },
-      { stopId: garden.id, start: at(13, 5), end: at(13, 35), leg: walk(museum.id, garden.id, 5) },
-    ], returnLeg: walk(garden.id, "hotel", 15) } }] };
+      { stopId: garden.id, start: departure + 16, end: departure + 46, leg: walk("current", garden.id, 16) },
+      { stopId: museum.id, start: at(11, 30), end: at(13), leg: walk(garden.id, museum.id, 5) },
+      { stopId: coffee.id, start: at(13, 20), end: at(14, 5), leg: walk(museum.id, coffee.id, 20) },
+    ], returnLeg: walk(coffee.id, "hotel", 10) } }] };
     await route.fulfill({ json: result });
   });
   await page.goto("/");
@@ -2112,17 +2113,21 @@ test("trip mode offers places for spare time and adds one to today by replanning
   await card.getByRole("button", { name: "Back to next" }).click();
   await tripMode.getByRole("button", { name: "Trip menu" }).click();
   await tripMode.getByRole("button", { name: "Extra time? Add a place" }).click();
-  await tripMode.getByRole("button", { name: "Add Garden to today" }).click();
+  await tripMode.getByRole("button", { name: "Go to Garden next" }).click();
 
   await expect(tripMode).toHaveCount(0);
   const dialog = page.getByRole("dialog", { name: "Today", exact: true });
   await expect(dialog.locator(".planning-visit", { hasText: "Garden" })).toContainText("30 min");
+  // It's the next destination, so the replan goes there first.
+  await expect(dialog.getByLabel("Next destination")).toHaveValue(garden.id);
+  await page.screenshot({ path: testInfo.outputPath("go-here-next.png") });
   await dialog.getByRole("button", { name: "Replan today", exact: true }).click();
   await dialog.getByRole("button", { name: "Use this plan", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText("Added to today")).toBeVisible();
   expect(requests).toHaveLength(1);
   expect(requests[0].add).toBe(garden.id);
+  expect(requests[0].addFirst).toBe(true);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download trip backup" }).click();
   const output = testInfo.outputPath("extras-backup.json");
@@ -2130,14 +2135,16 @@ test("trip mode offers places for spare time and adds one to today by replanning
   const backup = JSON.parse(await readFile(output, "utf8"));
   const progress = backup.journey.execution[trip.id]["2026-10-13"];
   expect(progress.added).toEqual([garden.id]);
-  expect(progress.remaining.stopIds).toEqual([coffee.id, museum.id, garden.id]);
+  expect(progress.remaining.stopIds).toEqual([garden.id, museum.id, coffee.id]);
+  // Only today's progress changed: the places and the accepted plan are as they were.
   expect(backup.plan.days).toEqual(plan.days);
+  expect(backup.journey.cities[0].stops.find((stop: { id: string }) => stop.id === garden.id)).toMatchObject({ spare: true, day: null });
 
   // Back in trip mode, it's one of today's stops and no longer an extra.
   if (mobile) await page.getByRole("button", { name: "Today's plan" }).click();
   else await page.getByRole("button", { name: "Trip mode" }).click();
   await tripMode.getByRole("button", { name: "Show the whole day" }).click();
-  await expect(tripMode.locator(".itinerary-stop:not(.extra)")).toHaveText([/Coffee/, /Museum/, /Garden/]);
+  await expect(tripMode.locator(".itinerary-stop:not(.extra)")).toHaveText([/Garden/, /Museum/, /Coffee/]);
   await expect(tripMode.getByRole("region", { name: "Extra places" })).toHaveText(/^Extra placesMarket2 h$/);
   expect(errors).toEqual([]);
 });

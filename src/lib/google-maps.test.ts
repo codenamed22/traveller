@@ -333,6 +333,24 @@ describe("departure-specific route samples", () => {
     expect(full.options![0].day.returnLeg?.minutes).toBe(10);
     expect(validateDayRecovery(request, full.options![0])).toEqual([]);
   });
+  it("goes to a place added from spare time next, with the rest of the day after it", async () => {
+    const requests = mockGoogle();
+    vi.spyOn(Temporal.Now, "instant").mockReturnValue(Temporal.Instant.from("2026-10-13T09:00:00Z"));
+    const trip = { ...fixture(), timeZone: "UTC", startDate: "2026-10-13", dailyStart: "08:00", dailyEnd: "21:00", stops: [
+      { ...newStop("A"), placeId: "A", duration: 30 }, { ...newStop("B"), placeId: "B", duration: 30 }, { ...newStop("C"), placeId: "C", duration: 30 },
+      { ...newStop("Park"), placeId: "park-place", duration: 30, optional: true, spare: true as const },
+    ] };
+    const stopIds = trip.stops.slice(0, 3).map((stop) => stop.id);
+    const park = trip.stops[3].id;
+    const request: RecoveryRequest = { trip, day: 0, stopIds, progress: newDayProgress(trip, 0, stopIds), origin: { id: "hotel" }, departureAt: "2026-10-13T09:00:00Z", mode: "replan", operationId: crypto.randomUUID(), permissions: { skipIds: [], minimumDurations: {} }, add: park, addFirst: true };
+    const result = await recoverDayWithGoogle(request);
+    expect(result.status).toBe("recovery-checked");
+    expect(result.options![0].day.visits.map((visit) => visit.stopId)).toEqual([park, ...result.options![0].day.visits.slice(1).map((visit) => visit.stopId)]);
+    expect(new Set(result.options![0].day.visits.map((visit) => visit.stopId))).toEqual(new Set([park, ...stopIds]));
+    expect(validateDayRecovery(request, result.options![0])).toEqual([]);
+    // From where the traveller is, only the way to the added place is looked up.
+    expect(requests.filter((entry) => entry.origins && JSON.stringify(entry.origins).includes("hotel-place")).every((entry) => (entry.destinations as unknown[]).length === 1)).toBe(true);
+  });
   it("selects an allowed fresh mode within the shared call cap", async () => {
     const requests = mockGoogle(600, 1200);
     const trip = { ...fixture(), timeZone: "UTC", startDate: "2026-10-13", dailyStart: "08:00", dailyEnd: "21:00", stops: [{ ...newStop("Booked museum"), placeId: "museum-place", day: 0, fixedTime: "12:25", buffer: 10 }] };

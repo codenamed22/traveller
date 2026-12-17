@@ -27,8 +27,9 @@ export const recoveryRequestSchema = z.object({
   origin: recoveryOriginSchema,
   departureAt: z.iso.datetime(), operationId: z.uuid(), mode: z.enum(["route", "replan"]), targetId: z.union([z.literal("hotel"), z.uuid()]).optional(),
   permissions: z.object({ skipIds: idsSchema, minimumDurations: z.record(z.uuid(), z.number().int().min(5).max(480)) }).strict(),
-  // A place not planned for today to fit in, from spare time.
-  add: z.uuid().optional(),
+  // A place not planned for today to fit in, from spare time; `addFirst` makes it the next visit, with the rest of the
+  // day after it.
+  add: z.uuid().optional(), addFirst: z.boolean().optional(),
   preferredRoute: z.object({ to: z.union([z.literal("hotel"), z.uuid()]), key: z.string().max(20_000) }).strict().optional(),
 }).strict();
 export type RecoveryRequest = z.infer<typeof recoveryRequestSchema>;
@@ -95,6 +96,7 @@ export function recoveryInputErrors(request: RecoveryRequest, now = Temporal.Now
     const stop = trip.stops.find((candidate) => candidate.id === request.add);
     if (!stop || stop.fixedTime || dayMembers(stopIds, progress).includes(request.add) || (stop.day !== null && stop.day !== day)) errors.push("Only a place not planned for today can be added.");
   }
+  if (request.addFirst && (!request.add || (request.preferredRoute && request.preferredRoute.to !== request.add))) errors.push("Choose the place to go to next.");
   const pending = pendingIds(request);
   const minute = recoveryMinute(trip, day, request.departureAt);
   if (minute < earliestStart(trip, day) || minute > dayEnd(trip, day) || minute + 0.01 < Math.max(progress.readyAt ?? 0, ...progress.completed.map((visit) => visit.end))) errors.push("Departure must follow actual progress and stay within today's hours.");
@@ -147,6 +149,7 @@ export function validateDayRecovery(request: RecoveryRequest, option: RecoveryOp
   if (new Set(option.skipped).size !== option.skipped.length || option.skipped.some((id) => !pending.includes(id) || !request.permissions.skipIds.includes(id) || trip.stops.find((stop) => stop.id === id)?.fixedTime || visited.has(id))) errors.push("An omission was not approved.");
   if (pending.some((id) => !visited.has(id) && !option.skipped.includes(id))) errors.push("A remaining visit is missing.");
   if (request.preferredRoute && (option.day.visits[0]?.stopId ?? "hotel") !== request.preferredRoute.to) errors.push("The selected next destination changed.");
+  if (request.addFirst && option.day.visits[0]?.stopId !== request.add) errors.push("The added place isn't next.");
   if (request.preferredRoute && liveRouteKey(option.day.visits[0]?.leg ?? option.day.returnLeg!) !== request.preferredRoute.key) errors.push("The selected route changed. Refresh it before continuing.");
   if (visited.size + progress.completed.length > (trip.planning?.maxStopsPerDay ?? 25)) errors.push("Too many visits today.");
   if (trip.returnToHotel) {

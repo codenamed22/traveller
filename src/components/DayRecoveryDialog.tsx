@@ -7,7 +7,8 @@ import { Dialog } from "./Dialog";
 import { dayMembers, dayProgressSchema, keptAdded, liveCheckIsFresh, liveRouteKey, pendingIds, recoveryContext, recoveryInputErrors, recoveryMinute, recoveryPlanKey, validateDayRecovery, type CheckedNextRoute, type DayProgress, type RecoveryOption, type RecoveryRequest, type RecoveryResult } from "@/lib/day-recovery";
 import { formatMinute, instantForMinute, minuteAt, type DayPlan, type Trip } from "@/lib/trip";
 
-// `add` is a place not planned for today to fit in, from spare time in trip mode.
+// `add` is a place not planned for today to fit in, from spare time in trip mode. It starts as the next destination,
+// so the replan goes there next and fits the rest of the day after it; choosing another next destination fits it anywhere.
 type Props = { trip: Trip; day: number; stopIds: string[]; progress: DayProgress; add?: string; plannedDay?: DayPlan; selectedRoute?: CheckedNextRoute; onClearRoute: () => void; onProgress: (progress: DayProgress) => void; onApply: (request: RecoveryRequest, option: RecoveryOption, checkedAt: string) => void; onRoute: (route: CheckedNextRoute) => void; onClose: () => void };
 
 export function DayRecoveryDialog({ trip, day, stopIds, progress, add, plannedDay, selectedRoute, onClearRoute, onProgress, onApply, onRoute, onClose }: Props) {
@@ -19,7 +20,7 @@ export function DayRecoveryDialog({ trip, day, stopIds, progress, add, plannedDa
   const [minimums, setMinimums] = useState<Record<string, number>>({});
   const [skipIds, setSkipIds] = useState<string[]>([]);
   const [adding, setAdding] = useState(add);
-  const [target, setTarget] = useState(() => selectedRoute?.edge.to ?? pendingIds({ stopIds, progress, add })[0] ?? "hotel");
+  const [target, setTarget] = useState(() => selectedRoute?.edge.to ?? add ?? pendingIds({ stopIds, progress })[0] ?? "hotel");
   const [completion, setCompletion] = useState<{ id: string; start: string; end: string }>();
   const [preview, setPreview] = useState<RecoveryResult>();
   const [issued, setIssued] = useState<RecoveryRequest>();
@@ -69,7 +70,7 @@ export function DayRecoveryDialog({ trip, day, stopIds, progress, add, plannedDa
     try {
       if (mode === "replan" && routeChoice && (!routeCheckedAt || !routeDeparture || !liveCheckIsFresh(routeCheckedAt, routeDeparture))) throw new Error("The selected next route is stale. Refresh it or clear its preference.");
       const departure = Math.max(nowMinute(), minuteAt(trip, day, ready), progress.readyAt ?? 0);
-      const request: RecoveryRequest = { trip, day, stopIds, progress, origin: { id: origin, ...(location ? { location } : {}) }, departureAt: instantForMinute(trip, day, departure).toString(), operationId: crypto.randomUUID(), mode, ...(adding ? { add: adding } : {}), targetId: target === "hotel" || pending.includes(target) ? target : pending[0] ?? "hotel", permissions: mode === "route" ? { skipIds: [], minimumDurations: {} } : { skipIds: skipIds.filter((id) => pending.includes(id)), minimumDurations: Object.fromEntries(Object.entries(minimums).filter(([id]) => pending.includes(id))) }, ...(mode === "replan" && routeChoice ? { preferredRoute: { to: routeChoice.to, key: liveRouteKey(routeChoice) } } : {}) };
+      const request: RecoveryRequest = { trip, day, stopIds, progress, origin: { id: origin, ...(location ? { location } : {}) }, departureAt: instantForMinute(trip, day, departure).toString(), operationId: crypto.randomUUID(), mode, ...(adding ? { add: adding, ...(target === adding ? { addFirst: true } : {}) } : {}), targetId: target === "hotel" || pending.includes(target) ? target : pending[0] ?? "hotel", permissions: mode === "route" ? { skipIds: [], minimumDurations: {} } : { skipIds: skipIds.filter((id) => pending.includes(id)), minimumDurations: Object.fromEntries(Object.entries(minimums).filter(([id]) => pending.includes(id))) }, ...(mode === "replan" && routeChoice ? { preferredRoute: { to: routeChoice.to, key: liveRouteKey(routeChoice) } } : {}) };
       const errors = recoveryInputErrors(request);
       if (errors.length) throw new Error(errors.join(" "));
       setBusy(true); setReady(formatMinute(trip, day, departure));

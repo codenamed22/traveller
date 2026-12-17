@@ -213,7 +213,7 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
       {extra.note && <p className="stop-note">{extra.note}</p>}
       <PlaceAbout about={current?.about} />
       <div className="trip-card-actions">
-        {adding && <button type="button" className="button primary small" onClick={() => addToday(extra)}><Plus size={15} />Add to today</button>}
+        {adding && <button type="button" className="button primary small" onClick={() => addToday(extra)}><Plus size={15} />Go here next</button>}
         <a className={`button ${adding ? "secondary" : "primary"} small`} href={placeDirections({ id: extra.placeId, name: extra.name }, fit && !fit.walk ? "transit" : "walking")} target="_blank" rel="noreferrer"><Navigation size={15} />Directions</a>
       </div>
     </div>;
@@ -226,7 +226,7 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
         const label = extraFitLabel(fit, clock);
         return <li key={extra.stopId}>
           <button type="button" className="extra-list-place" onClick={() => showExtra(extra)}><strong>{extra.name}</strong><small>{durationLabel(extra.duration)} · {durationLabel(fit.away)} away{label ? ` · ${label}` : ""}</small></button>
-          {adding && <button type="button" className={`button ${fit.fits ? "primary" : "secondary"} small`} aria-label={`Add ${extra.name} to today`} onClick={() => addToday(extra)}><Plus size={14} />Add</button>}
+          {adding && <button type="button" className={`button ${fit.fits ? "primary" : "secondary"} small`} aria-label={`Go to ${extra.name} next`} onClick={() => addToday(extra)}><Plus size={14} />Go next</button>}
         </li>;
       })}</ul>
     </div>;

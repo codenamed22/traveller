@@ -20,7 +20,7 @@ type Props = { trip: Trip; places: Record<string, Place>; schedule: Schedule | n
   onMapClick?: () => void;
   // What a guide says about the selected place, shown in its popup.
   about?: StopAbout;
-  // Trip mode: places for spare time, as grey squares left out of the fit.
+  // Places for spare time, as grey squares left out of the fit.
   extras?: { id: string; name: string; location: { lat: number; lng: number } }[] };
 
 // Room for the city and day chip and the route legend along the top (stacked on narrow screens) and the assistant tab on

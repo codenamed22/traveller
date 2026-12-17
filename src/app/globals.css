@@ -583,7 +583,7 @@ body.trip-mode-open { overflow: hidden; }
 .extra-list-place small { font-size: 11px; color: var(--muted); }
 .trip-extras { display: grid; gap: 6px; margin-top: 8px; }
 .trip-extras h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.itinerary-stop.extra { background: white; border-style: dashed; }
+.itinerary-stop.extra { background: white; border-style: dashed; color: var(--muted); }
 .itinerary-stop.extra .extra-marker { width: 24px; height: 24px; flex-shrink: 0; box-shadow: none; }
 .trip-timeline-done { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--green); }
 .trip-menu-scrim { position: absolute; inset: 0; z-index: 4; background: #0006; animation: fade-in 160ms ease; }
