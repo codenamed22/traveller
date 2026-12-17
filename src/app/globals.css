@@ -315,6 +315,11 @@ summary::-webkit-details-marker { display: none; }
 .booking-time { display: inline-flex; align-items: center; gap: 5px; color: var(--amber); font-size: 11px; }
 .planning-actions { position: sticky; bottom: -25px; background: var(--paper); padding: 14px 0; border-top: 1px solid var(--line); }
 .planning-progress { font-size: 12px; color: var(--green); }
+.plan-changes { margin: 0 0 16px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 5px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.plan-changes strong { display: block; margin-bottom: 2px; }
+.plan-changes ul { margin: 0; padding-left: 18px; }
+.plan-changes p { margin: 0; color: var(--muted); }
+.draft-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .timing-suggestion { padding: 12px 0 0 12px; border-left: 2px solid #b7cbbb; font-size: 12px; }
 .timing-suggestion p { margin: 6px 0; color: var(--muted); }
 .timing-suggestion .text-button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }

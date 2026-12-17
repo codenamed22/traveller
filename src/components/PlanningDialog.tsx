@@ -1,16 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpRight, Check, Footprints, LoaderCircle, LockKeyhole, Plus, Route, Search, Settings2, Sparkles, Star, TrainFront, Trash2 } from "lucide-react";
+import { ArrowUpRight, Check, LoaderCircle, LockKeyhole, Plus, Route, Search, Settings2, Sparkles, Star, Trash2 } from "lucide-react";
 import { ZodError } from "zod";
 import { Dialog } from "./Dialog";
 import { ConflictResolution, ProvisionalOutline } from "./ConflictResolution";
 import { VisitTimingFields } from "./VisitTiming";
-import { applyPlanningFixes, applyScheduleDurations, bookingConflicts, bookingTimeSuggestion, formatMinute, groupAllowedDays, isMustSee, mustSeePriority, planningPreferences, suggestDayTrips, tripSchema, type BookingTravelCheck, type DayGroup, type Place, type PlanningFix, type PlanningPreferences, type PlanningPreview, type PlanResult, type Stop, type Trip } from "@/lib/trip";
+import { applyPlanningFixes, applyScheduleDurations, bookingConflicts, bookingTimeSuggestion, groupAllowedDays, isMustSee, mustSeePriority, planningPreferences, suggestDayTrips, tripSchema, type BookingTravelCheck, type DayGroup, type Place, type PlanningFix, type PlanningPreferences, type PlanningPreview, type PlanResult, type SavedPlan, type Stop, type Trip } from "@/lib/trip";
 import { validateSchedule } from "@/lib/schedule-validation";
 import { timingResultSchema, type TimingResult } from "@/lib/timing";
 import { alternativeGroups } from "@/lib/visit-slots";
-import { OmittedPlaces } from "./OmittedPlaces";
+import { planChanges } from "@/lib/plan-draft";
+import { PlanChanges, PlanExports } from "./PlanDraft";
+import { PlanPreview } from "./PlanPreview";
 
 type Props = {
   trip: Trip; canPlan: boolean; canResearch: boolean;
@@ -22,9 +24,15 @@ type Props = {
   places?: Record<string, Place>;
   // Hands a planning failure to the trip assistant, which suggests changes to apply.
   onAskAssistant?: (problem: string) => void;
+  // The accepted plan, to say what a suggestion changes. Each verified suggestion is kept as the city's draft plan
+  // (`onDraft`) until it is used or replaced, and can be copied as text or printed meanwhile.
+  accepted?: SavedPlan | null;
+  onDraft?: (trip: Trip, result: PlanResult) => void;
+  planText?: (trip: Trip, result: PlanResult) => string;
+  onPrint?: (trip: Trip, result: PlanResult) => void;
 };
 
-export function PlanningDialog({ trip, canPlan, canResearch, onClose, onPreview, onCheck, onApply, onResearch, onAskAssistant, places = {} }: Props) {
+export function PlanningDialog({ trip, canPlan, canResearch, onClose, onPreview, onCheck, onApply, onResearch, onAskAssistant, accepted, onDraft, planText, onPrint, places = {} }: Props) {
   const [resolving, setResolving] = useState(false);
   const [draft, setDraft] = useState<Trip>(() => ({ ...trip, planning: { ...planningPreferences(trip) } }));
   const [bookedTimes, setBookedTimes] = useState<Record<string, string>>(() => Object.fromEntries(trip.stops.filter((stop) => stop.fixedTime).map((stop) => [stop.id, stop.fixedTime!])));
@@ -93,6 +101,7 @@ export function PlanningDialog({ trip, canPlan, canResearch, onClose, onPreview,
       const issues = validateSchedule(candidate, result.schedule, undefined, result.places);
       if (issues.length) throw new Error(issues.join(" "));
       setPreview(result); setStage("preview");
+      onDraft?.(applyScheduleDurations(candidate, result.schedule), result);
     } catch (cause) { report(cause); }
     finally { setBusy(null); }
   }
@@ -208,16 +217,9 @@ export function PlanningDialog({ trip, canPlan, canResearch, onClose, onPreview,
       <ProvisionalOutline trip={draft} result={preview} />
       <div className="dialog-actions planning-actions"><button className="button secondary" disabled={Boolean(busy)} onClick={() => setStage("preferences")}><Settings2 size={15} />Adjust preferences</button></div>
     </> : preview && <>
-      <div className="plan-preview" aria-label="Suggested itinerary">
-        {preview.schedule.days.map((day) => {
-          const travel = day.visits.reduce((total, visit) => total + visit.leg.minutes, day.returnLeg?.minutes ?? 0);
-          const visitMinutes = day.visits.reduce((total, visit) => total + visit.end - visit.start, 0);
-          return <section className="plan-preview-day" key={day.day}><h3>Day {day.day + 1} <span>{day.date}</span></h3><p className="quiet">{day.visits.length} places / {Math.round(visitMinutes)} min visiting / {travel} min travel</p><ol>{day.visits.map((visit) => <li key={visit.stopId}><span className="preview-time">{formatMinute(draft, day.day, visit.start)} - {formatMinute(draft, day.day, visit.end)}</span><div><strong>{draft.stops.find((stop) => stop.id === visit.stopId)?.name}</strong><small>{visit.leg.mode === "WALK" ? <Footprints size={13} /> : <TrainFront size={13} />}{visit.leg.mode === "WALK" ? "Walk" : "Public transit"} {visit.leg.minutes} min{visit.leg.assumed ? " (assumed)" : ""}{visit.leg.timetableDate ? ` (timetable of ${visit.leg.timetableDate})` : ""}{draft.stops.find((stop) => stop.id === visit.stopId)?.fixedTime && <LockKeyhole size={12} />}</small></div></li>)}</ol>{day.returnLeg && <p className="quiet">Return to {draft.hotel}: {day.returnLeg.mode === "WALK" ? "walk" : "public transit"}, {day.returnLeg.minutes} min{day.returnLeg.assumed ? " (assumed)" : ""}{day.returnLeg.timetableDate ? ` (timetable of ${day.returnLeg.timetableDate})` : ""}</p>}{!day.visits.length && <p className="quiet">No places assigned.</p>}</section>;
-        })}
-      </div>
-      <OmittedPlaces trip={draft} schedule={preview.schedule} />
-      <div className="route-notices">{preview.schedule.warnings.map((warning) => <p key={warning}>{warning}</p>)}<p>Walking routes may lack pedestrian paths. Transit can include walking to stations.</p><span>Route information: Google Maps</span></div>
-      <div className="dialog-actions planning-actions"><button className="button secondary" disabled={Boolean(busy)} onClick={() => setStage("preferences")}><Settings2 size={15} />Adjust preferences</button><button className="button primary" disabled={Boolean(busy)} onClick={() => apply(preview)}><Check size={15} />Use this plan</button></div>
+      <PlanChanges compared={Boolean(accepted)} lines={planChanges(accepted, { trip: applyScheduleDurations(draft, preview.schedule), days: preview.schedule.days.map((day) => ({ day: day.day, stopIds: day.visits.map((visit) => visit.stopId) })) })} />
+      <PlanPreview trip={draft} schedule={preview.schedule} />
+      <div className="dialog-actions planning-actions"><button className="button secondary" disabled={Boolean(busy)} onClick={() => setStage("preferences")}><Settings2 size={15} />Adjust preferences</button>{planText && onPrint && <PlanExports disabled={Boolean(busy)} text={() => planText(applyScheduleDurations(draft, preview.schedule), preview)} onPrint={() => onPrint(applyScheduleDurations(draft, preview.schedule), preview)} />}<button className="button primary" disabled={Boolean(busy)} onClick={() => apply(preview)}><Check size={15} />Use this plan</button></div>
     </>}
   </Dialog>;
 }

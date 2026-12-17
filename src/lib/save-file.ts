@@ -16,3 +16,11 @@ export async function saveFile(data: BlobPart, type: string, filename: string) {
   const anchor = document.createElement("a"); anchor.href = url; anchor.download = filename; anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+// Opens a printable page in a new tab, where the browser offers Save as PDF; if pop-ups are blocked, the page (without
+// its automatic print) is downloaded instead.
+export function openPrintable(html: string, download: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  if (!window.open(url, "_blank")) void saveFile(download, "text/html", filename);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}

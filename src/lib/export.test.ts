@@ -2,7 +2,8 @@ import { Temporal } from "@js-temporal/polyfill";
 import { describe, expect, it } from "vitest";
 import { asJourney, type Journey } from "./journey";
 import { applyTransportAction, withTransportCard } from "./transport";
-import { exportFilename, exportNote, itineraryExport, itineraryHtml, itineraryIcs, itineraryRows, itineraryXlsx } from "./export";
+import { draftExport, exportFilename, exportNote, itineraryExport, itineraryHtml, itineraryIcs, itineraryRows, itineraryText, itineraryXlsx } from "./export";
+import { newDraft } from "./plan-draft";
 import { minuteAt, newStop, newTrip, persistedPlan, withMeasuredTransfers, type Place, type Schedule, type TravelEdge, type Trip } from "./trip";
 
 const place = (id: string, name: string, address: string): Place => ({ id, name, address, location: { lat: 52.37, lng: 4.89 } });
@@ -27,6 +28,28 @@ function journey(): { journey: Journey; trip: Trip } {
 }
 
 describe("itinerary export", () => {
+  it("copies as plain text, and exports a draft plan on its own, flagged once the city changes", () => {
+    const { journey: data, trip } = journey();
+    const now = Temporal.Instant.from("2026-10-14T08:00:00Z");
+    const text = itineraryText(itineraryExport(data, now));
+    expect(text.split("\n").slice(0, 10)).toEqual([
+      "Amsterdam & Brussels", "", "Amsterdam · Thu 24 Dec – Fri 25 Dec · Stay: Motel One", "", "Day 1 · Thu 24 Dec", "Leave Motel One 15:40",
+      "  Transit 20 min · Tram 5 Centraal → Rokin (16:02)", "16:00–16:45 Sango Coffee", "  Walk 12 min · 1.2 km", "18:15–19:30 Light Festival Cruise (booked)",
+    ]);
+    expect(text).toContain("Back at Motel One around 19:55");
+    expect(text.split("\n").slice(-4)).toEqual(["Brussels · Sat 26 Dec", "Not planned yet.", "", "Places: Grand Place"]);
+    const draft = newDraft(trip, data.plans[trip.id]);
+    const exported = draftExport(data, trip.id, draft, now);
+    expect(exported.draft).toBe(true);
+    expect(exported.cities.map((city) => city.city)).toEqual(["Amsterdam"]);
+    expect(itineraryText(exported).split("\n")[0]).toBe("Amsterdam & Brussels · draft plan");
+    expect(itineraryHtml(exported, false)).toContain("Draft plan · not accepted yet");
+    expect(itineraryHtml(itineraryExport(data, now), false)).not.toContain("Draft plan");
+    const edited = { ...data, cities: data.cities.map((city) => city.id === trip.id ? { ...city, dailyStart: "08:00" } : city) };
+    expect(draftExport(edited, trip.id, draft, now).cities[0].outOfDate).toBe(true);
+    expect(itineraryText(draftExport(edited, trip.id, draft, now))).toContain("Planned before the latest edits to Amsterdam.");
+  });
+
   it("builds days from the accepted plan with departure, travel and return times", () => {
     const { journey: data, trip } = journey();
     const exported = itineraryExport(data, Temporal.Instant.from("2026-10-14T08:00:00Z"));

@@ -1,6 +1,7 @@
 import { Temporal } from "@js-temporal/polyfill";
 import type { Journey } from "./journey";
 import { transportSpend } from "./transport-status";
+import { draftCurrent, type PlanDraft } from "./plan-draft";
 import { aboutLines, arrivalTimes, departureTimes, endpointKey, formatMinute, instantForMinute, planningKey, plannedStopIds, squeezeInNote, tripDate, type Place, type RouteLeg, type Transfer, type Trip } from "./trip";
 
 // Shareable exports of the accepted itinerary: a printable page (save as PDF), an Excel workbook and a calendar file.
@@ -14,7 +15,8 @@ export type ExportDay = { day: number; date: string; label: string; leave: strin
 export type ExportTransfer = { kind: "arrival" | "departure"; date: string; label: string; title: string; time: string; detail: string; place: string; startInstant: string; endInstant: string; travel?: ExportTravel };
 // `transport` is what the city's transport card cost, from the trip mode counter.
 export type ExportCity = { arrival?: ExportTransfer; departure?: ExportTransfer; transport?: string; id: string; city: string; hotel: string; hotelAddress: string; startDate: string; endDate: string; planned: boolean; outOfDate: boolean; generatedAt?: string; days: ExportDay[]; notScheduled: { name: string; fits?: string }[] };
-export type ItineraryExport = { title: string; cities: ExportCity[]; exportedAt: string };
+// `draft` marks a plan Replan made that isn't accepted yet.
+export type ItineraryExport = { title: string; cities: ExportCity[]; exportedAt: string; draft?: true };
 
 const dateLabel = (date: string) => Temporal.PlainDate.from(date).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 
@@ -133,6 +135,14 @@ export function itineraryExport(journey: Journey, now = Temporal.Now.instant()):
   };
 }
 
+// A city's draft plan, exported on its own like an accepted one; flagged out of date once the city changed after it.
+export function draftExport(journey: Journey, cityId: string, draft: PlanDraft, now = Temporal.Now.instant()): ItineraryExport {
+  const city = journey.cities.find((candidate) => candidate.id === cityId);
+  if (!city) throw new Error("That city isn't in this trip.");
+  const data = itineraryExport({ ...journey, cities: [city], plans: { [cityId]: draft.plan } }, now);
+  return { ...data, draft: true, cities: data.cities.map((entry) => ({ ...entry, outOfDate: !draftCurrent(draft, city) })) };
+}
+
 export function exportFilename(data: ItineraryExport, extension: string) {
   const slug = data.title.normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/[\s_]+/g, "-").toLowerCase().slice(0, 60) || "itinerary";
   return `${slug}.${extension}`;
@@ -150,7 +160,7 @@ export function itineraryHtml(data: ItineraryExport, autoPrint = true) {
     <section class="city">
       <h2>${html(city.city)} <small>${html(range(city))}</small></h2>
       <p class="meta">${city.hotel ? `Stay: <strong>${html(city.hotel)}</strong>${city.hotelAddress ? ` · ${html(city.hotelAddress)}` : ""}` : "No hotel set"}</p>
-      ${city.outOfDate ? `<p class="flag">This itinerary was planned before the latest edits to ${html(city.city)}. Replan to update it.</p>` : ""}
+      ${city.outOfDate ? `<p class="flag">This ${data.draft ? "draft" : "itinerary"} was planned before the latest edits to ${html(city.city)}. Replan to update it.</p>` : ""}
       ${city.planned ? "" : `<p class="flag">Not planned yet.</p>`}
       ${city.arrival ? transfer(city.arrival) : ""}
       ${city.days.map((day) => `
@@ -179,7 +189,7 @@ export function itineraryHtml(data: ItineraryExport, autoPrint = true) {
     </section>`).join("");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${html(data.title)} – itinerary</title>
+<title>${html(data.title)} – ${data.draft ? "draft " : ""}itinerary</title>
 <style>
   @page { size: A4; margin: 14mm 12mm; }
   * { box-sizing: border-box; }
@@ -213,11 +223,39 @@ export function itineraryHtml(data: ItineraryExport, autoPrint = true) {
 </style></head><body>
 <div class="toolbar"><span>Choose <strong>Save as PDF</strong> as the destination to keep a copy you can share.</span><button type="button" onclick="window.print()">Save as PDF / Print</button></div>
 <h1>${html(data.title)}</h1>
+${data.draft ? `<p class="flag">Draft plan · not accepted yet</p>` : ""}
 <p class="meta">${data.cities.map((city) => html(city.city)).join(" · ")} · ${html(range({ ...data.cities[0], endDate: data.cities.at(-1)!.endDate }))}</p>
 ${cities}
 <footer>Exported from Traveller on ${html(dateLabel(data.exportedAt.slice(0, 10)))}. Travel times are Google estimates at planning time; check venue hours, bookings and transit before you go.</footer>
 ${autoPrint ? "<script>addEventListener('load', () => setTimeout(() => window.print(), 300));</script>" : ""}
 </body></html>`;
+}
+
+// ---------- Plain text (copied to paste into notes or a chat) ----------
+
+export function itineraryText(data: ItineraryExport) {
+  const range = (city: ExportCity) => city.startDate === city.endDate ? dateLabel(city.startDate) : `${dateLabel(city.startDate)} – ${dateLabel(city.endDate)}`;
+  const leg = (travel: ExportTravel) => `  ${travelLabel(travel)}${travel.estimated ? " · estimated" : ""}`;
+  const transfer = (entry: ExportTransfer) => [`${entry.kind === "arrival" ? "Arrive" : "Leave"} ${entry.label.replace(/^Day \d+ · /, "")} ${entry.time}: ${entry.title}`, `  ${entry.detail}`, ...(entry.travel ? [leg(entry.travel)] : [])];
+  const lines = [`${data.title}${data.draft ? " · draft plan" : ""}`];
+  for (const city of data.cities) {
+    lines.push("", `${city.city} · ${range(city)}${city.hotel ? ` · Stay: ${city.hotel}` : ""}`);
+    if (city.outOfDate) lines.push(`Planned before the latest edits to ${city.city}.`);
+    if (!city.planned) lines.push("Not planned yet.");
+    if (city.arrival) lines.push(...transfer(city.arrival));
+    for (const day of city.days) {
+      lines.push("", day.label, `Leave ${city.hotel || "the hotel"} ${day.leave}`);
+      for (const visit of day.visits) {
+        const tags = [visit.booked && "booked", visit.optional && "optional", visit.alternativeTo && `alternative to ${visit.alternativeTo.join(", ")}`].filter(Boolean);
+        lines.push(leg(visit.travel), `${visit.start}–${visit.end} ${visit.name}${tags.length ? ` (${tags.join("; ")})` : ""}`);
+        if (visit.yourNote) lines.push(`  Note: ${visit.yourNote.replace(/\s*\n\s*/g, " ")}`);
+      }
+      if (day.back) lines.push(leg(day.back.travel), `${day.back.to ? `At ${day.back.to}` : `Back at ${city.hotel || "the hotel"}`} around ${day.back.time}`);
+    }
+    if (city.departure) lines.push("", ...transfer(city.departure));
+    if (city.notScheduled.length) lines.push("", `${city.planned ? "Not in this plan" : "Places"}: ${city.notScheduled.map((place) => place.fits ? `${place.name} (could fit ${place.fits})` : place.name).join(", ")}`);
+  }
+  return lines.join("\n");
 }
 
 // ---------- Excel workbook (.xlsx written directly; no spreadsheet library needed) ----------

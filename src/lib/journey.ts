@@ -4,6 +4,7 @@ import { newTrip, savedPlanSchema, tripDate, tripSchema, type SavedPlan, type Tr
 import { dayProgressSchema } from "./day-recovery";
 import { journalSchema } from "./journal";
 import { transportSchema, withoutTransportEntries } from "./transport";
+import { planDraftSchema } from "./plan-draft";
 
 export { savedPlanSchema } from "./trip";
 
@@ -33,6 +34,8 @@ export const journeySchema = z.object({
   id: z.uuid(), title: z.string().trim().min(1).max(150),
   cities: z.array(cityTripSchema).min(1).max(10),
   plans: z.record(z.uuid(), savedPlanSchema).default({}),
+  // Plans Replan made that aren't accepted yet, by city; see plan-draft.
+  drafts: z.record(z.uuid(), planDraftSchema).optional(),
   execution: z.record(z.uuid(), z.record(z.iso.date(), dayProgressSchema)).optional(),
   journal: journalSchema.optional(),
   transport: transportSchema.optional(),
@@ -46,6 +49,9 @@ export const journeySchema = z.object({
   for (const cityId of Object.keys(journey.plans)) {
     if (!journey.cities.some((city) => city.id === cityId)) context.addIssue({ code: "custom", message: "A saved plan belongs to an unknown city.", path: ["plans", cityId] });
     if (journey.plans[cityId].snapshot && journey.plans[cityId].snapshot.trip.id !== cityId) context.addIssue({ code: "custom", message: "The itinerary snapshot belongs to another city.", path: ["plans", cityId, "snapshot"] });
+  }
+  for (const [cityId, draft] of Object.entries(journey.drafts ?? {})) {
+    if (!journey.cities.some((city) => city.id === cityId) || draft.plan.snapshot?.trip.id !== cityId) context.addIssue({ code: "custom", message: "A draft plan belongs to an unknown city.", path: ["drafts", cityId] });
   }
   for (const [cityId, days] of Object.entries(journey.execution ?? {})) {
     if (!journey.cities.some((city) => city.id === cityId) || Object.entries(days).some(([date, progress]) => date !== progress.date)) context.addIssue({ code: "custom", message: "Progress belongs to an unknown city or mismatched date.", path: ["execution", cityId] });

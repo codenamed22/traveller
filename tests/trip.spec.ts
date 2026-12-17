@@ -1545,6 +1545,79 @@ test("planning popup previews before accepting and retains an accepted plan afte
   expect(errors).toEqual([]);
 });
 
+test("replanning keeps a draft to copy, print and use later, leaving the accepted plan in place", async ({ page, context }, testInfo) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await context.addInitScript(() => { window.print = () => undefined; });
+  await page.route("**/api/plan", async (route) => route.fulfill({ json: previewFixture(route.request().postDataJSON().trip as Trip) }));
+  const backup = async (name: string) => {
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download trip backup" }).click();
+    const path = testInfo.outputPath(name);
+    await (await download).saveAs(path);
+    return JSON.parse(await readFile(path, "utf8"));
+  };
+  await openPlanningTrip(page);
+  const dialog = page.getByRole("dialog", { name: "Plan my days" });
+  await dialog.getByRole("button", { name: "Optimize preview" }).click();
+  await expect(dialog.getByLabel("Changes from the current plan")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Use this plan" }).click();
+  await expect(dialog).toHaveCount(0);
+  const bar = page.locator(".draft-bar");
+  await expect(bar).toHaveCount(0);
+
+  // A new suggestion says what it changes, copies as text, and waits as a draft once the dialog closes.
+  await page.getByRole("button", { name: "Plan my days", exact: true }).first().click();
+  await dialog.getByLabel("Visit minutes for Luxembourg Gardens").fill("80");
+  await dialog.getByRole("button", { name: "Optimize preview" }).click();
+  await expect(dialog.getByLabel("Changes from the current plan")).toContainText("Luxembourg Gardens: 45 → 80 min");
+  await dialog.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Copied" })).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain("· draft plan");
+  expect(copied).toMatch(/\d\d:\d\d–\d\d:\d\d Luxembourg Gardens/);
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await expect(bar).toContainText("Draft plan");
+  const waiting = await backup("draft-waiting.json");
+  expect(waiting.trip.stops[1].duration).toBe(45);
+  expect(waiting.journey.drafts[waiting.trip.id].plan.snapshot.trip.stops[1].duration).toBe(80);
+
+  // Reviewed later, it prints as a draft and becomes the plan only when used.
+  await bar.getByRole("button", { name: "Review" }).click();
+  const review = page.getByRole("dialog", { name: "Draft plan" });
+  await expect(review.getByLabel("Suggested itinerary")).toContainText("Luxembourg Gardens");
+  await expect(review.getByLabel("Changes from the current plan")).toContainText("Luxembourg Gardens: 45 → 80 min");
+  const popup = page.waitForEvent("popup");
+  await review.getByRole("button", { name: "PDF" }).click();
+  const printable = await popup;
+  await printable.waitForLoadState();
+  await expect(printable.getByText("Draft plan · not accepted yet")).toBeVisible();
+  await printable.close();
+  await page.screenshot({ path: testInfo.outputPath("draft-plan.png"), fullPage: true });
+  await review.getByRole("button", { name: "Use this plan" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(bar).toHaveCount(0);
+  const used = await backup("draft-used.json");
+  expect(used.trip.stops[1].duration).toBe(80);
+  expect(used.journey.drafts).toBeUndefined();
+
+  // A draft made before later edits to the city can't be used; it can be replanned or discarded.
+  await page.getByRole("button", { name: "Plan my days", exact: true }).first().click();
+  await dialog.getByLabel("Visit minutes for Luxembourg Gardens").fill("60");
+  await dialog.getByRole("button", { name: "Optimize preview" }).click();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByLabel("Day starts").fill("08:00");
+  await expect(bar).toContainText("Draft plan · out of date");
+  await bar.getByRole("button", { name: "Review" }).click();
+  await expect(review.getByRole("status")).toContainText("Paris changed since this draft.");
+  await expect(review.getByRole("button", { name: "Use this plan" })).toHaveCount(0);
+  await expect(review.getByRole("button", { name: "Replan" })).toBeVisible();
+  await review.getByRole("button", { name: "Discard" }).click();
+  await expect(bar).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("planning failures offer one click to apply all suggested fixes and plan again", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

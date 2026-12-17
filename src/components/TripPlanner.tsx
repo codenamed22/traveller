@@ -17,8 +17,12 @@ import { deleteTicket, uploadTicket } from "@/lib/ticket-upload";
 import { VisitTimingFields } from "./VisitTiming";
 import { NewTripDialog } from "./NewTripDialog";
 import { PlanningDialog } from "./PlanningDialog";
+import { DraftPlanDialog } from "./PlanDraft";
 import { DayRecoveryDialog } from "./DayRecoveryDialog";
 import { ExportMenu } from "./ExportMenu";
+import { draftExport, exportFilename, itineraryHtml, itineraryText } from "@/lib/export";
+import { acceptedDraftTrip, draftBase, draftCurrent, newDraft, type PlanDraft } from "@/lib/plan-draft";
+import { openPrintable } from "@/lib/save-file";
 import { applyDayRecovery, newDayProgress, recoveryMinute, recoveryPlanKey, remainingIds, validateDayRecovery, type CheckedNextRoute, type DayProgress, type RecoveryRequest } from "@/lib/day-recovery";
 import { duplicateStopPairs, mergeReviewedDuplicate } from "@/lib/duplicates";
 import type { ExtractionServices } from "@/lib/import";
@@ -68,6 +72,13 @@ function withSparePlaces(planned: Record<string, Place>, trip: Trip, known: Reco
   return spare.length ? { ...Object.fromEntries(spare), ...planned } : planned;
 }
 
+function withoutDraft(journey: Journey, cityId: string): Journey {
+  if (!journey.drafts?.[cityId]) return journey;
+  const { [cityId]: _dropped, ...drafts } = journey.drafts;
+  void _dropped;
+  return { ...journey, drafts: Object.keys(drafts).length ? drafts : undefined };
+}
+
 async function requestJson(url: string, body?: unknown, method = "POST", signal?: AbortSignal) {
   const response = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined, signal });
   const data = response.status === 204 ? null : await response.json();
@@ -111,6 +122,8 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
   const [duplicateReview, setDuplicateReview] = useState<{ ignored: string[]; keepId: string | null; error: string } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [planningOpen, setPlanningOpen] = useState(false);
+  const [draftOpen, setDraftOpen] = useState(false);
+  const [draftError, setDraftError] = useState("");
   const [refreshOpen, setRefreshOpen] = useState(false);
   const [refreshPreview, setRefreshPreview] = useState<{ result: PlanResult; trip: Trip; tripKey: string; planKey: string } | null>(null);
   const refreshAbort = useRef<AbortController | null>(null);
@@ -744,6 +757,41 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
     return true;
   }
 
+  // A city's draft plan: each verified suggestion from Plan my days, kept until it is used, discarded or replaced. The
+  // accepted plan stays in use meanwhile.
+  const draft = journey.drafts?.[trip.id];
+  function saveDraft(candidate: Trip, response: PlanResult) {
+    let next: PlanDraft;
+    // A suggestion that can't be kept is still shown in the dialog; it just isn't saved as a draft.
+    try { next = newDraft(trip, persistedPlan(response.schedule, candidate, withSparePlaces(response.places, candidate, places))); } catch { return; }
+    setJourney((current) => ({ ...current, drafts: { ...current.drafts, [trip.id]: next } }));
+  }
+  // The suggestion on screen, to copy or print before it is used.
+  function draftFor(candidate: Trip, response: PlanResult): PlanDraft {
+    return { createdAt: new Date().toISOString(), base: draftBase(trip), plan: persistedPlan(response.schedule, candidate, withSparePlaces(response.places, candidate, places)) };
+  }
+  function draftText(plan: PlanDraft) { return itineraryText(draftExport(journey, trip.id, plan)); }
+  function printDraft(plan: PlanDraft) {
+    const data = draftExport(journey, trip.id, plan);
+    openPrintable(itineraryHtml(data), itineraryHtml(data, false), exportFilename({ ...data, title: `${journey.title} ${trip.city} draft` }, "html"));
+  }
+  function acceptDraft() {
+    const snapshot = draft?.plan.snapshot;
+    if (!draft || !snapshot) return;
+    if (!draftCurrent(draft, trip)) { setDraftError(`${trip.city} changed since this draft. Replan to make a new one.`); return; }
+    try {
+      const candidate = acceptedDraftTrip(trip, snapshot.trip);
+      journeySchema.parse({ ...journey, cities: journey.cities.map((city) => city.id === trip.id ? candidate : city) });
+      if (validateSchedule(candidate, snapshot.schedule, undefined, snapshot.places).length) throw new Error("This draft no longer fits the trip. Replan to make a new one.");
+      const kept = withSparePlaces(snapshot.places, candidate, places);
+      const accepted = persistedPlan(snapshot.schedule, candidate, kept);
+      editVersion.current += 1; setTrip(candidate);
+      setResult({ schedule: snapshot.schedule, places: kept, verified: true }); setPlaces(kept); setPlannedFor(planningKey(candidate, plannedStopIds(snapshot.schedule.days))); setTab("itinerary"); setDay(0);
+      setJourney((current) => withoutDraft({ ...current, plans: { ...current.plans, [trip.id]: accepted } }, trip.id));
+      setDraftOpen(false); setDraftError(""); setError(""); setNotice("Itinerary updated. Check venue hours and ticket conditions before departure.");
+    } catch (cause) { setDraftError(cause instanceof ZodError ? cause.issues[0].message : cause instanceof Error ? cause.message : "Couldn't use this draft."); }
+  }
+
   function download() {
     void saveFile(JSON.stringify({ journey, ...(journey.cities.length === 1 ? { trip: { ...trip, title: journey.title }, plan: savedPlan } : {}) }, null, 2), "application/json", "traveller-trip.json");
   }
@@ -772,7 +820,7 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
       <div className="journey-cities"><div className="city-tabs" aria-label="Trip cities">{journey.cities.map((city) => <button key={city.id} disabled={Boolean(busy)} aria-pressed={trip.id === city.id} onClick={() => switchCity(city.id)}><MapPin size={15} /><span><strong>{city.city || "First city"}</strong><small>{city.startDate} to {tripDate(city, city.days - 1)}</small></span></button>)}</div><div className="row"><button className="text-button" disabled={Boolean(busy) || journey.cities.length >= 10} onClick={() => setSetup(journey.cities.length === 1 && !trip.city.trim() ? "new" : "add")}><Plus size={15} />Add cities</button>{journey.cities.length > 1 && <button className="icon-button danger" title="Remove current city" aria-label="Remove current city" disabled={Boolean(busy)} onClick={() => {
         if (!window.confirm(`Remove ${trip.city} and its places from this trip?`)) return;
         const nextCity = journey.cities.find((city) => city.id !== trip.id)!; switchCity(nextCity.id);
-        setJourney((current) => { const plans = { ...current.plans }; const execution = { ...current.execution }; const journal = { ...current.journal }; const transport = { ...current.transport }; delete plans[trip.id]; delete execution[trip.id]; delete journal[trip.id]; delete transport[trip.id]; return { ...current, cities: current.cities.filter((city) => city.id !== trip.id), plans, execution, journal, transport }; });
+        setJourney((current) => { const plans = { ...current.plans }; const execution = { ...current.execution }; const journal = { ...current.journal }; const transport = { ...current.transport }; delete plans[trip.id]; delete execution[trip.id]; delete journal[trip.id]; delete transport[trip.id]; return withoutDraft({ ...current, cities: current.cities.filter((city) => city.id !== trip.id), plans, execution, journal, transport }, trip.id); });
         delete cityViews.current[trip.id];
       }}><Trash2 size={15} /></button>}</div></div>
 
@@ -853,6 +901,7 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
           </div> : <div className="itinerary-content">
             {(isToday || execution) && <section className="today-summary"><div className="recovery-toolbar"><strong>{isToday ? "Today" : "Day progress"} · {execution?.completed.length ?? 0} completed</strong>{isToday && dayStopIds && <button className="button secondary small" disabled={Boolean(busy)} onClick={() => setRecoveryOpen(true)}><Route size={15} />Today</button>}</div>{execution?.completed.map((visit) => <p className="recovery-fact" key={visit.stopId}><Check size={14} />{trip.stops.find((stop) => stop.id === visit.stopId)?.name ?? "Removed visit"} · Actual {formatActual(visit.start)} - {formatActual(visit.end)}</p>)}{[...progress.skipped, ...(progress.remaining?.skipped ?? [])].map((id) => <p className="recovery-fact" key={id}>{trip.stops.find((stop) => stop.id === id)?.name ?? "Removed visit"} · {progress.missedBookings.includes(id) ? "Missed booking" : "Skipped today"}</p>)}{checkedDay && <p className="quiet">Checked with Google at {new Date(checkedDay.checkedAt).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", timeZone: trip.timeZone })}</p>}</section>}
             {checkedRoute && <div className="notice"><strong>Selected next route</strong><p>{checkedRoute.edge.mode === "WALK" ? "Walk" : "Transit"} · {checkedRoute.edge.minutes} min · {trip.stops.find((stop) => stop.id === checkedRoute.edge.to)?.name ?? trip.hotel}</p><span className="quiet">Checked with Google at {new Date(checkedRoute.checkedAt).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", timeZone: trip.timeZone })}; remaining travel is not refreshed.</span></div>}
+            {draft?.plan.snapshot && <div className="notice draft-bar" role="status"><strong>Draft plan{draftCurrent(draft, trip) ? "" : " · out of date"}</strong><button className="button secondary small" disabled={Boolean(busy)} onClick={() => { setDraftError(""); setDraftOpen(true); }}><Eye size={15} />Review</button></div>}
             {stale && <p className="notice warning">This itinerary is out of date. Plan again after your changes.</p>}
             {!currentDay ? <div className="empty-stops"><span className="empty-icon"><Route size={25} /></span><h2>{execution ? "Remaining today" : stale ? "Schedule needs refresh" : savedPlan ? "Saved itinerary" : "No itinerary yet"}</h2>{dayStopIds ? <ol className="saved-order">{remainingIds(dayStopIds, progress).map((id) => <li key={id}>{trip.stops.find((stop) => stop.id === id)?.name ?? "Removed stop"}{progress.remaining?.durations[id] ? ` · ${progress.remaining.durations[id]} min` : ""}</li>)}</ol> : stale && <p>Your saved itinerary is unchanged.</p>}{execution ? <p className="quiet">Travel times need refreshing.</p> : <button className="button primary" disabled={!trip.stops.length || Boolean(busy)} onClick={() => savedPlan ? void refreshTimes() : setPlanningOpen(true)}><Route size={16} />{savedPlan ? "Refresh travel times" : "Plan my days"}</button>}</div> : <>
               {!checkedDay && (savedRecovery || savedPlan?.snapshot) && <div className="notice"><strong>Saved {savedRecovery ? "day plan" : "itinerary"} · {currentDay.date} · {itineraryTrip.timeZone}</strong><p>Routes generated {savedRecovery?.checkedAt ?? savedPlan?.snapshot?.schedule.generatedAt}. Not a live travel check.</p>{!execution && <button className="button secondary small" disabled={Boolean(busy)} onClick={() => void refreshTimes()}><Route size={15} />Refresh travel times</button>}</div>}
@@ -903,14 +952,14 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
         {!busy && !refreshPreview && <button className="button secondary" onClick={() => { setRefreshOpen(false); setPlanningOpen(true); }}><Route size={16} />Replan itinerary</button>}
       </div>
     </Dialog>}
-    {planningOpen && <PlanningDialog trip={trip} places={places} canPlan={canPlan} canResearch={Boolean(canUseServices && config.timing)} onClose={() => setPlanningOpen(false)} onAskAssistant={canUseServices && config.assistant ? askAssistant : undefined} onPreview={generate} onCheck={(candidate) => requestJson("/api/plan", { trip: { ...candidate, dayGroups: undefined }, mode: "check", operationId: crypto.randomUUID() })} onResearch={(places) => requestJson("/api/timing", { city: trip.city, places, consent: true, operationId: crypto.randomUUID() })} onApply={(candidate, response) => {
+    {planningOpen && <PlanningDialog trip={trip} places={places} accepted={savedPlan} onDraft={saveDraft} planText={(candidate, response) => draftText(draftFor(candidate, response))} onPrint={(candidate, response) => printDraft(draftFor(candidate, response))} canPlan={canPlan} canResearch={Boolean(canUseServices && config.timing)} onClose={() => setPlanningOpen(false)} onAskAssistant={canUseServices && config.assistant ? askAssistant : undefined} onPreview={generate} onCheck={(candidate) => requestJson("/api/plan", { trip: { ...candidate, dayGroups: undefined }, mode: "check", operationId: crypto.randomUUID() })} onResearch={(places) => requestJson("/api/timing", { city: trip.city, places, consent: true, operationId: crypto.randomUUID() })} onApply={(candidate, response) => {
       journeySchema.parse({ ...journey, cities: journey.cities.map((city) => city.id === trip.id ? candidate : city) });
       if (response && (!response.verified || validateSchedule(candidate, response.schedule, undefined, response.places).length)) throw new Error("Only a verified itinerary that respects the current preferences can be accepted.");
       const acceptedPlan = response ? persistedPlan(response.schedule, candidate, withSparePlaces(response.places, candidate, places)) : undefined;
       editVersion.current += 1; setTrip(candidate);
       if (response) {
         setResult(response); setPlaces(withSparePlaces(response.places, candidate, places)); setPlannedFor(planningKey(candidate, plannedStopIds(response.schedule.days))); setTab("itinerary"); setDay(0);
-        setJourney((current) => ({ ...current, plans: { ...current.plans, [trip.id]: acceptedPlan! } }));
+        setJourney((current) => withoutDraft({ ...current, plans: { ...current.plans, [trip.id]: acceptedPlan! } }, trip.id));
       }
       setPlanningOpen(false); setError(""); setNotice(response ? "Itinerary updated. Check venue hours and ticket conditions before departure." : "Planning preferences updated.");
     }} />}
@@ -945,6 +994,10 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
       const file = event.target.files?.[0]; if (!file) return;
       void perform("Opening backup", async () => { if (file.size > 10_000_000) throw new Error("The backup is too large."); const restored = restoreJourney(JSON.parse(await file.text())); if (confirmDiscard()) openJourney(restored); });
     }} />
+    {draftOpen && draft?.plan.snapshot && <DraftPlanDialog city={trip.city || "This city"} draft={draft} accepted={savedPlan?.snapshot ? savedPlan : null} upToDate={draftCurrent(draft, trip)} busy={Boolean(busy)} error={draftError}
+      text={() => draftText(draft)} onPrint={() => printDraft(draft)} onAccept={acceptDraft}
+      onDiscard={() => { setJourney((current) => withoutDraft(current, trip.id)); setDraftOpen(false); setDraftError(""); }}
+      onReplan={() => { setDraftOpen(false); setDraftError(""); setPlanningOpen(true); }} onClose={() => { setDraftOpen(false); setDraftError(""); }} />}
     {recoveryOpen && dayStopIds && <DayRecoveryDialog key={`${trip.id}:${date}:${recoveryAdd ?? ""}`} trip={trip} day={day} stopIds={dayStopIds} progress={progress} add={recoveryAdd} plannedDay={currentDay} selectedRoute={checkedRoute} onClearRoute={() => setLiveRoute(undefined)} onProgress={recordProgress} onClose={() => { setRecoveryOpen(false); setRecoveryAdd(undefined); }} onRoute={(route) => { setLiveRoute({ ...route, cityId: trip.id, day, version: progress.version, planKey: recoveryPlanKey(trip, day, dayStopIds) }); }} onApply={(request, option, checkedAt) => {
       if (progress.version !== request.progress.version || request.progress.planKey !== recoveryPlanKey(trip, day, dayStopIds) || validateDayRecovery(request, option).length) throw new Error("The day changed. Refresh the recovery preview.");
       const next = applyDayRecovery(progress, option, { trip, day: option.day, checkedAt, departureAt: request.departureAt, origin: request.origin, places }, request.add); recordProgress(next);
