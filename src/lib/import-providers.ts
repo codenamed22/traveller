@@ -14,10 +14,10 @@ export function assistantService() {
   const model = process.env.OPENROUTER_ASSISTANT_MODEL || process.env.OPENROUTER_MODEL;
   return process.env.OPENROUTER_API_KEY && model ? { provider: "openrouter" as const, model } : null;
 }
-// A stronger, pricier model the traveller can choose for the assistant ("Thorough"); also needs tool calling. The
-// default is Gemini 4 Neon, by its fixed id: the newest-Neon alias resolves to a dated release some accounts may not use.
+// A stronger, pricier model the traveller can choose for the assistant ("Thorough"); also needs tool calling and images.
+// The default is Claude Sonnet 5.5, strong at tool use and planning; Gemini 4 Neon is refused for some accounts.
 export function thoroughAssistantService() {
   const quick = assistantService();
-  const model = process.env.OPENROUTER_ASSISTANT_THOROUGH_MODEL || "google/gemini-4-neon";
+  const model = process.env.OPENROUTER_ASSISTANT_THOROUGH_MODEL || "anthropic/claude-sonnet-5.5";
   return quick && model !== quick.model ? { provider: "openrouter" as const, model } : null;
 }
