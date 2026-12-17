@@ -62,3 +62,26 @@ describe("trip map camera", () => {
     expect(camera.calls).toEqual(["fit"]);
   });
 });
+
+describe("trip map popup", () => {
+  const bakery = { id: "extra-bakery", name: "Bakery", location: { lat: 48.87, lng: 2.31 }, placeId: "g-bakery", note: "Backup for a rainy morning" };
+  function open(selected: string, onPhotoRetry: (placeId: string, index: number) => void) {
+    return act(async () => root.render(createElement(TripMap, { trip, places, schedule: null, day: 0, selected, onSelect: vi.fn(), extras: [bakery], photoFrames: {}, photoLoading: {}, photoErrors: { 0: true }, onPhotoRequest: vi.fn(), onPhotoRetry })));
+  }
+
+  it("previews an extra like a planned place, with its photos and note", async () => {
+    const retry = vi.fn();
+    await open(bakery.id, retry);
+    expect(document.querySelector(".map-photo-popup h2")?.textContent).toBe("Bakery");
+    expect(document.querySelector(".map-photo-popup .stop-note")?.textContent).toBe("Backup for a rainy morning");
+    await act(async () => (document.querySelector(".place-photo-retry") as unknown as HTMLElement).click());
+    expect(retry).toHaveBeenCalledWith("g-bakery", 0);
+
+    retry.mockClear();
+    await open(museum.id, retry);
+    expect(document.querySelector(".map-photo-popup h2")?.textContent).toBe("Museum");
+    expect(document.querySelector(".map-photo-popup .stop-note")).toBeNull();
+    await act(async () => (document.querySelector(".place-photo-retry") as unknown as HTMLElement).click());
+    expect(retry).toHaveBeenCalledWith("g-museum", 0);
+  });
+});

@@ -21,7 +21,7 @@ type Props = { trip: Trip; places: Record<string, Place>; schedule: Schedule | n
   // What a guide says about the selected place, shown in its popup.
   about?: StopAbout;
   // Places for spare time, as grey squares left out of the fit.
-  extras?: { id: string; name: string; location: { lat: number; lng: number } }[] };
+  extras?: { id: string; name: string; location: { lat: number; lng: number }; placeId?: string; note?: string }[] };
 
 // Room for the city and day chip and the route legend along the top (stacked on narrow screens) and the assistant tab on
 // the right, so no marker is fitted underneath them.
@@ -62,7 +62,11 @@ function MapContents({ trip, places, schedule, day, selected, onSelect, currentL
     map.fitBounds(bounds, padding ?? overlayPadding);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, locationKey, paddingKey, fitToken]);
-  const selectedExtra = extras?.find((extra) => extra.id === selected)?.location;
+  const extra = extras?.find((entry) => entry.id === selected);
+  const selectedExtra = extra?.location;
+  // The popup: a place on the day's map, or an extra with its Google place, with its photos.
+  const popupPlace = selectedPlace && selectedName ? { placeId: selectedPlace.id, location: selectedPlace.location, name: selectedName }
+    : extra?.placeId ? { placeId: extra.placeId, location: extra.location, name: extra.name } : undefined;
   useEffect(() => {
     const location = selected ? places[selected]?.location ?? selectedExtra : undefined;
     if (!map || !location) return;
@@ -95,8 +99,8 @@ function MapContents({ trip, places, schedule, day, selected, onSelect, currentL
       return places[id] && <AdvancedMarker key={id} position={places[id].location} title={trip.stops.find((stop) => stop.id === id)?.name ?? places[id].name} onClick={() => onSelect(id)}><span className={`place-marker ${selected === id ? "selected" : ""} ${markerOrder && visitIndex < 0 ? "unscheduled" : ""} ${markerStatus?.[id] ?? ""}`}>{placeMarkerLabel(id, index, markerOrder)}</span></AdvancedMarker>;
     })}
     {extras?.map((extra) => <AdvancedMarker key={extra.id} position={extra.location} title={extra.name} onClick={() => onSelect(extra.id)}><span className={`extra-marker ${selected === extra.id ? "selected" : ""}`}><Plus size={15} strokeWidth={2.6} /></span></AdvancedMarker>)}
-    {popup && selected && selectedPlace && selectedName && <InfoWindow position={selectedPlace.location} onCloseClick={() => onSelect(null)} shouldFocus={false}>
-      <div className="map-photo-popup"><h2>{selectedName}</h2><PlacePhotos key={selectedPlace.id} placeName={selectedName} variant="popup" total={photoTotal} frames={photoFrames} loading={photoLoading} errors={photoErrors} disabledMessage={photoDisabledMessage} onRequest={(index) => onPhotoRequest(selectedPlace.id, index)} onRetry={(index) => onPhotoRetry(selectedPlace.id, index)} />{selected !== "hotel" && <PlaceAbout about={about} />}</div>
+    {popup && selected && popupPlace && <InfoWindow position={popupPlace.location} onCloseClick={() => onSelect(null)} shouldFocus={false}>
+      <div className="map-photo-popup"><h2>{popupPlace.name}</h2><PlacePhotos key={popupPlace.placeId} placeName={popupPlace.name} variant="popup" total={photoTotal} frames={photoFrames} loading={photoLoading} errors={photoErrors} disabledMessage={photoDisabledMessage} onRequest={(index) => onPhotoRequest(popupPlace.placeId, index)} onRetry={(index) => onPhotoRetry(popupPlace.placeId, index)} />{selected !== "hotel" && <PlaceAbout about={about} />}{extra?.note && <p className="stop-note">{extra.note}</p>}</div>
     </InfoWindow>}
   </>;
 }

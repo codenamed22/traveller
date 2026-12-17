@@ -377,7 +377,7 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
     ? savedPlan?.days.slice().sort((left, right) => left.day - right.day).flatMap((entry) => entry.stopIds)
     : currentDay?.visits.map((visit) => visit.stopId);
   // Places for spare time that could go on this day, as grey pins beside the itinerary, as in trip mode.
-  const mapExtras = tab === "itinerary" ? trip.stops.flatMap((stop) => (stop.spare || savedPlan?.omitted.includes(stop.id)) && !stop.fixedTime && stop.placeId && stop.location && (stop.day === null || stop.day === day) && !markerOrder?.includes(stop.id) ? [{ id: stop.id, name: stop.name, location: stop.location }] : []) : undefined;
+  const mapExtras = tab === "itinerary" ? trip.stops.flatMap((stop) => (stop.spare || savedPlan?.omitted.includes(stop.id)) && !stop.fixedTime && stop.placeId && stop.location && (stop.day === null || stop.day === day) && !markerOrder?.includes(stop.id) ? [{ id: stop.id, name: stop.name, location: stop.location, placeId: stop.placeId, note: stop.note }] : []) : undefined;
   const mapOrigin = checkedRoute?.origin ?? checkedDay?.origin ?? savedRecovery?.origin;
   const mapLocation = mapOrigin?.location ?? (mapOrigin ? places[mapOrigin.id]?.location : undefined);
   const itineraryPlaces = savedRecovery?.places ?? savedPlan?.snapshot?.places ?? places;
@@ -397,7 +397,7 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
   };
   const photoPlaces = tab === "itinerary" ? recoveryPlaces : places;
   const photoTrip = tab === "itinerary" ? itineraryTrip : trip;
-  const photoStop = selected ? photoTrip.stops.find((stop) => stop.id === selected) : undefined;
+  const photoStop = selected ? photoTrip.stops.find((stop) => stop.id === selected) ?? trip.stops.find((stop) => stop.id === selected) : undefined;
   const photoPlaceId = selected === "hotel" ? photoPlaces.hotel?.id ?? photoTrip.hotelPlaceId : selected ? photoPlaces[selected]?.id ?? photoStop?.placeId : undefined;
   const photoKey = photoPlaceId ? `${trip.id}:${photoPlaceId}` : null;
   const canLoadPhotos = canUseServices && config.routes;
@@ -466,7 +466,8 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
     const sourcePlaces = tab === "itinerary" ? recoveryPlaces : places;
     const sourceTrip = tab === "itinerary" ? itineraryTrip : trip;
     const place = sourcePlaces[id];
-    const placeId = id === "hotel" ? place?.id ?? sourceTrip.hotelPlaceId : place?.id ?? sourceTrip.stops.find((stop) => stop.id === id)?.placeId;
+    // An extra added since the day was planned is only in the trip itself.
+    const placeId = id === "hotel" ? place?.id ?? sourceTrip.hotelPlaceId : place?.id ?? (sourceTrip.stops.find((stop) => stop.id === id) ?? trip.stops.find((stop) => stop.id === id))?.placeId;
     const key = placeId ? `${trip.id}:${placeId}` : null;
     if (activePhotoKeyRef.current !== key) {
       activePhotoKeyRef.current = key;
