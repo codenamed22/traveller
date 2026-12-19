@@ -2,7 +2,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import { describe, expect, it } from "vitest";
 import { newDayProgress } from "./day-recovery";
 import { formatMinute, minuteAt, newStop, newTrip, persistedPlan, type DayPlan, type Place, type Schedule, type TravelEdge, type Trip } from "./trip";
-import { dayExtras, dayMeals, daySummary, directionsUrl, durationLabel, extraFit, extraFitLabel, leaveBy, markDone, markPending, markSkipped, mealSearch, mealSoon, minuteNow, nextVisit, placeDirections, rankedExtras, startingDay, tripModeDays, visitStatus } from "./trip-mode";
+import { dayExtras, dayMeals, daySummary, directionsUrl, durationLabel, extraFit, extraFitLabel, leaveBy, markDone, markPending, markSkipped, mealSearch, mealSoon, minuteNow, nextVisit, placeDirections, rankedExtras, rankedShortPlans, shortPlanFit, shortPlans, startingDay, tripModeDays, visitStatus, walkDirections, type DayExtra } from "./trip-mode";
 
 const place = (id: string, name: string): Place => ({ id, name, address: `${name} street`, location: { lat: 52.37, lng: 4.89 } });
 const leg = (from: string, to: string, minutes: number, mode: TravelEdge["mode"] = "WALK"): TravelEdge => ({ day: 0, from, to, mode, minutes, meters: 900 });
@@ -193,5 +193,66 @@ describe("extra places", () => {
     expect(extraFitLabel(extraFit(eveningToday, dayExtras(eveningToday, evening.plans, undefined)[0], minuteAt(amsterdam, 0, "14:00")), clock)).toBe("Open until 18:00");
     // Those that fit come first, then the nearest: the 25-minute trip to Foodhallen before the closed park.
     expect(rankedExtras(closingToday, dayExtras(closingToday, closing.plans, undefined), minuteAt(amsterdam, 0, "14:00")).map(({ extra, fit }) => [extra.name, fit.away, fit.walk, fit.fits])).toEqual([["Foodhallen", 25, false, true], ["Vondelpark", 16, true, false]]);
+  });
+});
+
+describe("short plans", () => {
+  // Metres north and east of central Amsterdam.
+  const at = (north: number, east = 0) => ({ lat: 52.37 + north / 111_320, lng: 4.89 + east / (111_320 * Math.cos(52.37 * Math.PI / 180)) });
+  const extra = (name: string, location: { lat: number; lng: number }, duration = 30, open: [number, number][] | null = null): DayExtra => ({ stopId: crypto.randomUUID(), placeId: `g-${name}`, name, location, duration, open });
+  const today = () => { const { amsterdam, plans } = fixture(); return tripModeDays([amsterdam], plans, undefined, christmasEve)[0]; };
+  const names = (plans: { stops: DayExtra[] }[]) => plans.map((plan) => plan.stops.map((stop) => stop.name));
+
+  it("groups extras a short walk apart, in the order that walks least, and leaves a far one out", () => {
+    const cafe = extra("Café Papeneiland", at(0)), market = extra("Noordermarkt", at(400)), church = extra("Westerkerk", at(800)), nemo = extra("NEMO", at(3000));
+    const [plan, ...rest] = shortPlans(today(), [church, nemo, market, cafe]);
+    expect(rest).toEqual([]);
+    expect(plan).toMatchObject({ name: "Around Café Papeneiland", walks: [6, 6], walking: 12, total: 102, window: null });
+    expect(names([plan])).toEqual([["Café Papeneiland", "Noordermarkt", "Westerkerk"]]);
+    // A must-see names the plan and leads it.
+    const entry = today();
+    const mustSee = { ...church, stopId: crypto.randomUUID() };
+    const withMustSee = { ...entry, cityTrip: { ...entry.cityTrip, stops: [...entry.cityTrip.stops, { ...newStop("Westerkerk"), id: mustSee.stopId, priority: 4 }] } };
+    expect(shortPlans(withMustSee, [cafe, market, mustSee]).map((found) => [found.name, found.stops[0].name])).toEqual([["Around Westerkerk", "Westerkerk"]]);
+  });
+
+  it("keeps each plan to four places and three hours, with each place in one plan", () => {
+    const six = ["A", "B", "C", "D", "E", "F"].map((name, index) => extra(name, at(index * 200)));
+    const plans = shortPlans(today(), six);
+    expect(plans.map((plan) => plan.stops.length)).toEqual([4, 2]);
+    expect(new Set(plans.flatMap((plan) => plan.stops.map((stop) => stop.stopId))).size).toBe(6);
+    // Three hour-long visits and the walks between them run past three hours, so only two go together.
+    const long = shortPlans(today(), ["A", "B", "C"].map((name, index) => extra(name, at(index * 200), 60)));
+    expect(long.map((plan) => [plan.stops.length, plan.total <= 180])).toEqual([[2, true]]);
+  });
+
+  it("orders places by their hours and says when the plan can be done, leaving out one closed today", () => {
+    // 09:00–12:00 and 10:00–18:00: the one closing first goes first; starting from 09:10, after 11:15 it's too late.
+    const gallery = extra("Gallery", at(400), 45, [[540, 720]]), shop = extra("Shop", at(0), 45, [[600, 1080]]);
+    const [plan] = shortPlans(today(), [shop, gallery]);
+    expect(names([plan])).toEqual([["Gallery", "Shop"]]);
+    expect(plan).toMatchObject({ total: 96, window: [550, 771] });
+    // Open only 09:00–10:00, the gallery can't come after the shop.
+    const early = { ...gallery, open: [[540, 600]] as [number, number][] };
+    expect(names(shortPlans(today(), [shop, early]))).toEqual([["Gallery", "Shop"]]);
+    expect(shortPlans(today(), [shop, { ...gallery, open: [[540, 580]] }])).toEqual([]);
+    // Open late, it's still done by the end of the day at 21:00.
+    expect(shortPlans(today(), [extra("Bar", at(0), 45, [[1080, 1560]]), extra("Club", at(400), 45, [[1080, 1560]])])[0].window).toEqual([1080, 1256]);
+    const closed = extra("Closed", at(200), 30, []);
+    expect(names(shortPlans(today(), [shop, gallery, closed]))).toEqual([["Gallery", "Shop"]]);
+  });
+
+  it("says whether a plan fits from now, and gives walking directions through it", () => {
+    const entry = today();
+    const clock = (minute: number) => formatMinute(entry.cityTrip, 0, minute);
+    const near = { lat: 52.379, lng: 4.89 };
+    const plans = shortPlans(entry, [extra("Park", near), extra("Bakery", { lat: 52.3795, lng: 4.891 })]);
+    // 16 minutes from the hotel, and an hour there with the walk, it runs into the 11:00 booking.
+    const ten = minuteNow(entry, christmasEve);
+    expect(extraFitLabel(shortPlanFit(entry, plans[0], ten), clock)).toBe("Not before your 11:00 booking");
+    expect(rankedShortPlans(entry, plans, minuteAt(entry.cityTrip, 0, "14:00"))[0].fit.fits).toBe(true);
+    const url = new URL(walkDirections(plans[0].stops));
+    expect(Object.fromEntries(url.searchParams)).toEqual({ api: "1", destination: plans[0].stops[1].name, destination_place_id: plans[0].stops[1].placeId, waypoints: plans[0].stops[0].name, waypoint_place_ids: plans[0].stops[0].placeId, travelmode: "walking" });
+    expect(new URL(walkDirections([{ placeId: "g-a", name: "A|B" }, { placeId: "g-b", name: "B" }, { placeId: "g-c", name: "C" }])).searchParams.get("waypoints")).toBe("A B|B");
   });
 });

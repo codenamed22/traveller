@@ -195,6 +195,7 @@ summary::-webkit-details-marker { display: none; }
 /* A place for spare time in trip mode: a grey square, apart from the day's numbered stops. */
 .extra-marker { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: #8b948e; border: 2px solid white; color: white; box-shadow: 0 2px 6px #0003; }
 .extra-marker.selected { background: #b87428; }
+.extra-marker { font-size: 12px; font-weight: 700; line-height: 1; }
 .itinerary-content { padding: 20px 23px 35px; }
 .itinerary-start { display: flex; align-items: center; gap: 11px; padding: 9px 0; }
 .meal-gap { margin: 6px 0; padding: 9px 11px; border: 1px dashed #dcc78f; border-radius: 6px; background: #fffbef; }
@@ -581,6 +582,9 @@ body.trip-mode-open { overflow: hidden; }
 .extra-list-place { flex: 1; min-width: 0; display: grid; text-align: left; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; }
 .extra-list-place strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .extra-list-place small { font-size: 11px; color: var(--muted); }
+.extra-list-heading { margin: 10px 0 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.short-plan-stops { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
+.short-plan-walk { display: flex; align-items: center; gap: 5px; margin: 0 0 2px 7px; padding-left: 14px; border-left: 2px dotted var(--line); font-size: 11px; color: var(--muted); }
 .trip-extras { display: grid; gap: 6px; margin-top: 8px; }
 .trip-extras h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .itinerary-stop.extra { background: white; border-style: dashed; color: var(--muted); }

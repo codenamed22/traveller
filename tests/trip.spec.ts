@@ -2174,6 +2174,73 @@ test("trip mode offers places for spare time and goes to one next by replanning 
   expect(errors).toEqual([]);
 });
 
+test("trip mode groups nearby extras into short plans to follow, without changing the day", async ({ page }, testInfo) => {
+  // 10:00 in Paris on the first day.
+  await page.clock.install({ time: new Date("2026-10-13T08:00:00Z") });
+  const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
+  const coffee = { ...newStop("Coffee"), placeId: "coffee-id", duration: 45 };
+  // Three places about 400 m apart, the gallery a must-see, and one far off.
+  const spare = (name: string, lat: number, extra: Partial<Trip["stops"][number]> = {}) => ({ ...newStop(name), placeId: `${name.toLowerCase()}-id`, location: { lat, lng: 2.35 }, optional: true, spare: true as const, duration: 30, ...extra });
+  const bakery = spare("Bakery", 48.8600), gallery = spare("Gallery", 48.8636, { priority: 4, duration: 45 }), square = spare("Square", 48.8672), fort = spare("Fort", 48.95);
+  const trip: Trip = { ...newTrip(), city: "Paris", hotel: "Hotel", hotelPlaceId: "hotel-id", startDate: "2026-10-13", days: 1, timeZone: "Europe/Paris", dailyStart: "09:00", dailyEnd: "21:00", stops: [coffee, bakery, gallery, square, fort] };
+  const walk = (from: string, to: string, minutes: number) => ({ day: 0, from, to, mode: "WALK" as const, minutes, meters: 800 });
+  const schedule = { generatedAt: "2026-10-12T08:00:00Z", warnings: [], omitted: [], days: [{ day: 0, date: "2026-10-13", visits: [
+    { stopId: coffee.id, start: 15 * 60, end: 15 * 60 + 45, leg: walk("hotel", coffee.id, 10) },
+  ], returnLeg: walk(coffee.id, "hotel", 10) }] };
+  const place = (id: string, name: string, lat: number) => ({ id, name, address: `${name}, Paris`, location: { lat, lng: 2.35 } });
+  const plan = persistedPlan(schedule, { ...trip, stops: [coffee] }, { hotel: place("hotel-id", "Hotel", 48.87), [coffee.id]: place("coffee-id", "Coffee", 48.87) });
+  let replans = 0;
+  await page.route("**/api/day-recovery", async (route) => { replans += 1; await route.abort(); });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Connections and settings" }).click();
+  await page.getByLabel("Open trip backup").setInputFiles({ name: "plans.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ trip, plan })) });
+  await page.keyboard.press("Escape");
+  if (testInfo.project.name === "mobile") await page.getByRole("button", { name: "Today's plan" }).click();
+  else await page.getByRole("button", { name: "Trip mode" }).click();
+  const tripMode = page.getByRole("dialog", { name: "Trip mode, Day 1 · Tue 13 Oct" });
+  await expect(tripMode.locator(".trip-card")).toContainText("Coffee");
+  await tripMode.getByRole("button", { name: "Show the whole day" }).click();
+  await expect(tripMode.getByRole("region", { name: "Short plans" })).toHaveText(/^Short plansAround Gallery3 places · about 2 h · Any time$/);
+  await expect(tripMode.getByRole("region", { name: "Extra places" })).toContainText("Fort");
+
+  // The extra time list offers the plan first, then each place.
+  await tripMode.getByRole("button", { name: "Trip menu" }).click();
+  await tripMode.getByRole("button", { name: "Extra time? Add a place" }).click();
+  await expect(tripMode.locator(".extra-list-heading")).toHaveText(["Short plans", "Places"]);
+  const planRow = tripMode.locator(".extra-list li").filter({ hasText: "Around Gallery" });
+  await expect(planRow).toContainText("3 places · about 2 h · Any time");
+  await expect(planRow.getByRole("button", { name: /^Go/ })).toHaveCount(0);
+  await planRow.locator(".extra-list-place").click();
+
+  // The plan lists its places in order with the walks between them, and directions through them all.
+  const card = tripMode.locator(".trip-card");
+  await expect(card).toContainText("Short plan");
+  await expect(card.getByRole("heading", { name: "Around Gallery" })).toBeVisible();
+  const stops = card.getByRole("list", { name: "Places in order" }).locator(".itinerary-stop");
+  // The gallery, between the other two, goes in the middle: that walks least.
+  await expect(stops).toHaveText([/^1(Bakery|Square)30 min$/, /^2Gallery45 min$/, /^3(Bakery|Square)30 min$/]);
+  await expect(card.locator(".short-plan-walk")).toHaveCount(2);
+  const directions = new URL((await card.getByRole("link", { name: "Directions" }).getAttribute("href"))!);
+  const [first, , last] = await stops.locator("strong").allTextContents();
+  expect([directions.searchParams.get("waypoints"), directions.searchParams.get("destination"), directions.searchParams.get("travelmode")]).toEqual([`${first}|Gallery`, last, "walking"]);
+  expect(directions.searchParams.get("waypoint_place_ids")).toBe(`${first.toLowerCase()}-id|gallery-id`);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("trip-mode-short-plan.png") });
+
+  // A place in it opens its own card, and comes back to the plan.
+  await stops.first().click();
+  await expect(card).toContainText("Extra place");
+  await card.getByRole("button", { name: "Back to plan" }).click();
+  await expect(card).toContainText("Short plan");
+  await card.getByRole("button", { name: "Back to next" }).click();
+  await expect(card).toContainText("Coffee");
+  // Following a plan leaves the day as it was.
+  await tripMode.getByRole("button", { name: "Show the whole day" }).click();
+  await expect(tripMode.locator(".itinerary-stop:not(.extra)")).toHaveCount(1);
+  expect(replans).toBe(0);
+  expect(errors).toEqual([]);
+});
+
 test("adds a day to a city up to the next city's first day", async ({ page }, testInfo) => {
   await page.goto("/");
   await page.getByRole("button", { name: "New trip", exact: true }).click();

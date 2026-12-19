@@ -4,7 +4,7 @@ import { routineGaps, type RoutineGap } from "./gaps";
 import type { Journey } from "./journey";
 import { meters } from "./nearby";
 import { legEnd } from "./transport";
-import { dayEnd, planningKey, plannedStopIds, tripDate, type DayPlan, type Place, type RouteLeg, type SavedPlan, type Stop, type Trip, type Visit } from "./trip";
+import { dayEnd, dayStart, planningKey, plannedStopIds, tripDate, type DayPlan, type Place, type RouteLeg, type SavedPlan, type Stop, type Trip, type Visit } from "./trip";
 import { openingIntervals } from "./visit-slots";
 
 // One day of an accepted itinerary as trip mode shows it. `trip` and `places` belong to the plan being shown (the accepted
@@ -94,6 +94,22 @@ export function placeDirections(place: { id: string; name: string }, travelmode:
   return url.toString();
 }
 
+// Walking directions through places in order, from the phone's location; Google Maps takes up to three stops on the way
+// in a phone's browser.
+export function walkDirections(stops: { placeId: string; name: string }[]) {
+  const url = new URL("https://www.google.com/maps/dir/");
+  const last = stops.at(-1)!, via = stops.slice(0, -1);
+  url.searchParams.set("api", "1");
+  url.searchParams.set("destination", last.name);
+  url.searchParams.set("destination_place_id", last.placeId);
+  if (via.length) {
+    url.searchParams.set("waypoints", via.map((stop) => stop.name.replaceAll("|", " ")).join("|"));
+    url.searchParams.set("waypoint_place_ids", via.map((stop) => stop.placeId).join("|"));
+  }
+  url.searchParams.set("travelmode", "walking");
+  return url.toString();
+}
+
 // A place for spare time on a day: kept for it, or optional and left out of the plan; confirmed on the map, not added to
 // or done on any day, planned on none, and free to go on this one. `open` is when it's open that day, in the day's minutes
 // as visits keep them, or null when that isn't known.
@@ -129,25 +145,124 @@ export function travelEstimate(from: LatLng, to: LatLng) {
 export type ExtraFit = { away: number; walk: boolean; open: boolean; booking?: number; missesBooking: boolean; late: boolean; until?: number; fits: boolean };
 
 export function extraFit(entry: TripModeDay, extra: DayExtra, nowMinute: number, here?: LatLng): ExtraFit {
-  const last = entry.progress?.completed.reduce<{ stopId: string; end: number } | undefined>((latest, visit) => !latest || visit.end > latest.end ? visit : latest, undefined);
+  return fitFrom(entry, nowMinute, here, extra.location, extra.location, (arrive) => {
+    const leave = arrive + extra.duration;
+    const interval = extra.open?.find(([start, end]) => start <= arrive && leave <= end);
+    return { leave, open: !extra.open || Boolean(interval), until: interval?.[1] };
+  });
+}
+
+// The same for a short plan, done in its order: every place open for its visit.
+export function shortPlanFit(entry: TripModeDay, plan: ShortPlan, nowMinute: number, here?: LatLng): ExtraFit {
+  return fitFrom(entry, nowMinute, here, plan.stops[0].location, plan.stops.at(-1)!.location, (arrive) => {
+    const run = runFrom(plan.stops, plan.walks, arrive);
+    return { leave: run.end, open: run.open };
+  });
+}
+
+// Getting from where you are to `first`, then `visit` (open, and when it's over), then on from `last` to the next booking.
+function fitFrom(entry: TripModeDay, nowMinute: number, here: LatLng | undefined, first: LatLng, last: LatLng, visit: (arrive: number) => { leave: number; open: boolean; until?: number }): ExtraFit {
+  const done = entry.progress?.completed.reduce<{ stopId: string; end: number } | undefined>((latest, visit) => !latest || visit.end > latest.end ? visit : latest, undefined);
   const hotel = entry.places.hotel?.location ?? entry.cityTrip.hotelLocation;
   const at = (id: string) => entry.places[id]?.location ?? entry.cityTrip.stops.find((stop) => stop.id === id)?.location;
-  const from = here && meters(here, extra.location) < 25_000 ? here : (last && at(last.stopId)) || hotel;
-  const away = from ? travelEstimate(from, extra.location) : 20;
-  const arrive = Math.ceil(nowMinute) + away;
-  const leave = arrive + extra.duration;
-  const interval = extra.open?.find(([start, end]) => start <= arrive && leave <= end);
-  const open = !extra.open || Boolean(interval);
+  const from = here && meters(here, first) < 25_000 ? here : (done && at(done.stopId)) || hotel;
+  const away = from ? travelEstimate(from, first) : 20;
+  const { leave, open, until } = visit(Math.ceil(nowMinute) + away);
   const booked = entry.plan.visits.find((visit) => visit.start > nowMinute && visitStatus(entry.progress, visit.stopId) === "pending" && entry.trip.stops.find((stop) => stop.id === visit.stopId)?.fixedTime);
   const bookedAt = booked && at(booked.stopId);
-  const missesBooking = Boolean(booked && leave + (bookedAt ? travelEstimate(extra.location, bookedAt) : 20) + 10 > booked.start);
+  const missesBooking = Boolean(booked && leave + (bookedAt ? travelEstimate(last, bookedAt) : 20) + 10 > booked.start);
   let end = Infinity;
   try { end = dayEnd(entry.cityTrip, entry.day); } catch { /* No end to check. */ }
   const late = leave > end;
   return {
-    away, walk: Boolean(from) && meters(from!, extra.location) * 1.25 <= 1500, open, ...(booked ? { booking: booked.start } : {}), missesBooking, late,
-    ...(interval ? { until: interval[1] } : {}), fits: open && !missesBooking && !late,
+    away, walk: Boolean(from) && meters(from!, first) * 1.25 <= 1500, open, ...(booked ? { booking: booked.start } : {}), missesBooking, late,
+    ...(until !== undefined ? { until } : {}), fits: open && !missesBooking && !late,
   };
+}
+
+// Short plans: a few extras a short walk apart, in the order that walks least while each is open for its visit, to do
+// when there's time. Each takes at most `maxPlanMinutes` with the walks, and an extra is in one plan at most. `window`
+// is from the earliest start to the latest finish within the day's hours, or null when no hours are known.
+export type ShortPlan = { id: string; name: string; stops: DayExtra[]; walks: number[]; walking: number; total: number; window: [number, number] | null };
+const maxPlanStops = 4, maxPlanMinutes = 180, nearMeters = 1200;
+
+// Doing places in order from `start`: whether each is open for its whole visit, and when the last is over.
+function runFrom(stops: DayExtra[], walks: number[], start: number) {
+  let time = start, open = true;
+  stops.forEach((stop, index) => {
+    if (index) time += walks[index - 1];
+    if (stop.open && !stop.open.some(([from, until]) => from <= time && time + stop.duration <= until)) open = false;
+    time += stop.duration;
+  });
+  return { open, end: time };
+}
+
+function permutations<T>(items: T[]): T[][] {
+  if (items.length < 2) return [items];
+  return items.flatMap((item, index) => permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]));
+}
+
+// The best order for places, or null when no order can be done today between `day`'s start and end.
+function arrange(stops: DayExtra[], day: [number, number]) {
+  let best: Omit<ShortPlan, "id" | "name"> & { closes: number[] } | null = null;
+  for (const order of permutations(stops)) {
+    const walks = order.slice(1).map((stop, index) => travelEstimate(order[index].location, stop.location));
+    const walking = walks.reduce((sum, minutes) => sum + minutes, 0);
+    if (best && walking > best.walking) continue;
+    const total = walking + order.reduce((sum, stop) => sum + stop.duration, 0);
+    let window: [number, number] | null = null;
+    if (order.some((stop) => stop.open)) {
+      const times = order.flatMap((stop) => stop.open ?? []).flat();
+      const starts: number[] = [];
+      for (let start = Math.max(day[0], Math.floor(Math.min(...times) / 5) * 5); start <= Math.max(...times) && start + total <= day[1]; start += 5) if (runFrom(order, walks, start).open) starts.push(start);
+      if (!starts.length) continue;
+      window = [starts[0], starts.at(-1)! + total];
+    }
+    // On equal walking, the place that closes first goes first.
+    const closes = order.map((stop) => stop.open ? Math.max(...stop.open.map(([, until]) => until)) : Infinity);
+    const earlier = best && closes.findIndex((close, index) => close !== best!.closes[index]);
+    if (!best || walking < best.walking || (walking === best.walking && earlier !== null && earlier >= 0 && closes[earlier] < best.closes[earlier])) best = { stops: order, walks, walking, total, window, closes };
+  }
+  if (!best) return null;
+  const { closes, ...arranged } = best;
+  void closes;
+  return arranged;
+}
+
+export function shortPlans(entry: TripModeDay, extras: DayExtra[]): ShortPlan[] {
+  const open = extras.filter((extra) => !extra.open || extra.open.length);
+  const priority = (extra: DayExtra) => entry.cityTrip.stops.find((stop) => stop.id === extra.stopId)?.priority ?? 1;
+  const near = (left: DayExtra, right: DayExtra) => meters(left.location, right.location) * 1.25 <= nearMeters;
+  const neighbours = (extra: DayExtra) => open.filter((other) => other !== extra && near(extra, other)).length;
+  // Must-sees first, then the places with the most nearby.
+  let day: [number, number] = [0, 48 * 60];
+  try { day = [dayStart(entry.cityTrip, entry.day), dayEnd(entry.cityTrip, entry.day)]; } catch { /* The whole day. */ }
+  const seeds = [...open].sort((left, right) => priority(right) - priority(left) || neighbours(right) - neighbours(left) || left.name.localeCompare(right.name));
+  const used = new Set<string>();
+  const plans: ShortPlan[] = [];
+  for (const seed of seeds) {
+    if (used.has(seed.stopId)) continue;
+    let members = [seed];
+    let arranged = arrange(members, day);
+    while (arranged && members.length < maxPlanStops) {
+      const next = open.filter((extra) => !used.has(extra.stopId) && !members.includes(extra) && members.some((member) => near(member, extra)))
+        .flatMap((extra) => { const candidate = arrange([...members, extra], day); return candidate && candidate.total <= maxPlanMinutes ? [{ extra, candidate }] : []; })
+        .sort((left, right) => left.candidate.walking - right.candidate.walking || left.extra.name.localeCompare(right.extra.name))[0];
+      if (!next) break;
+      members = [...members, next.extra]; arranged = next.candidate;
+    }
+    if (!arranged || members.length < 2) continue;
+    for (const member of members) used.add(member.stopId);
+    const main = arranged.stops.reduce((top, stop) => priority(stop) > priority(top) ? stop : top);
+    plans.push({ id: arranged.stops.map((stop) => stop.stopId).join(":"), name: `Around ${main.name}`, ...arranged });
+  }
+  return plans;
+}
+
+// Short plans that fit from now first, then the nearest.
+export function rankedShortPlans(entry: TripModeDay, plans: ShortPlan[], nowMinute: number, here?: LatLng) {
+  return plans.map((plan) => ({ plan, fit: shortPlanFit(entry, plan, nowMinute, here) }))
+    .sort((left, right) => Number(right.fit.fits) - Number(left.fit.fits) || left.fit.away - right.fit.away);
 }
 
 // The estimate in a few words, with `clock` writing a minute of the day.
