@@ -2,7 +2,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import { describe, expect, it } from "vitest";
 import { newDayProgress } from "./day-recovery";
 import { formatMinute, minuteAt, newStop, newTrip, persistedPlan, type DayPlan, type Place, type Schedule, type TravelEdge, type Trip } from "./trip";
-import { dayExtras, dayMeals, daySummary, directionsUrl, durationLabel, extraFit, extraFitLabel, leaveBy, markDone, markPending, markSkipped, mealSearch, mealSoon, minuteNow, nextVisit, placeDirections, rankedExtras, rankedShortPlans, shortPlanFit, shortPlans, startingDay, tripModeDays, visitStatus, walkDirections, type DayExtra } from "./trip-mode";
+import { coffeeDetour, dayCoffees, dayExtras, dayMeals, daySummary, directionsUrl, durationLabel, extraFit, extraFitLabel, leaveBy, markDone, markPending, markSkipped, mealSearch, mealSoon, minuteNow, nextVisit, placeDirections, rankedCoffees, rankedExtras, rankedShortPlans, shortPlanFit, shortPlans, startingDay, tripModeDays, visitStatus, walkDirections, type DayExtra } from "./trip-mode";
 
 const place = (id: string, name: string): Place => ({ id, name, address: `${name} street`, location: { lat: 52.37, lng: 4.89 } });
 const leg = (from: string, to: string, minutes: number, mode: TravelEdge["mode"] = "WALK"): TravelEdge => ({ day: 0, from, to, mode, minutes, meters: 900 });
@@ -256,3 +256,66 @@ describe("short plans", () => {
     expect(new URL(walkDirections([{ placeId: "g-a", name: "A|B" }, { placeId: "g-b", name: "B" }, { placeId: "g-c", name: "C" }])).searchParams.get("waypoints")).toBe("A B|B");
   });
 });
+
+describe("grab a coffee", () => {
+  // The hotel, the next visit about 1 km east, a café halfway along, and one 1 km north of the hotel.
+  const hotel = { lat: 52.37, lng: 4.89 }, nextAt = { lat: 52.37, lng: 4.905 }, halfway = { lat: 52.37, lng: 4.8975 }, north = { lat: 52.379, lng: 4.89 };
+  function coffees(hours?: Place["hours"]) {
+    const base = fixture();
+    const bocca = { ...newStop("Bocca"), placeId: "g-bocca", location: halfway, kind: "coffee" as const, optional: true, spare: true as const, duration: 20 };
+    const lot = { ...newStop("Lot Sixty One"), placeId: "g-lot", location: north, kind: "coffee" as const, day: 1, duration: 20 };
+    const black = { ...newStop("Back to Black"), placeId: "g-black", location: north, source: "Pour-over at Back to Black", duration: 20 };
+    const unmapped = { ...newStop("Somewhere Coffee"), optional: true, spare: true as const };
+    const park = { ...newStop("Vondelpark"), placeId: "g-vondel", location: halfway, optional: true, spare: true as const };
+    const amsterdam: Trip = { ...base.amsterdam, stops: [...base.amsterdam.stops, bocca, lot, black, unmapped, park] };
+    const places = { ...base.places, hotel: { ...base.places.hotel, location: hotel }, [base.coffee.id]: { ...base.places[base.coffee.id], location: nextAt }, ...(hours ? { [bocca.id]: { ...place("g-bocca", "Bocca"), location: halfway, hours } } : {}) };
+    const plans = { [amsterdam.id]: persistedPlan(base.plans[base.amsterdam.id].snapshot!.schedule, amsterdam, places) };
+    return { ...base, amsterdam, plans, bocca, lot, black };
+  }
+
+  it("offers the city's coffee places except one still to come today, and which today can take next", () => {
+    const { amsterdam, plans, coffee, lot } = coffees();
+    const [today] = tripModeDays([amsterdam], plans, undefined, christmasEve);
+    // Sango Coffee is still to come today; the park isn't coffee, and one café has no place on the map.
+    expect(dayCoffees(today).map((place) => [place.name, place.addable])).toEqual([["Bocca", true], ["Lot Sixty One", false], ["Back to Black", true]]);
+    // Done today, it can be had again, but only with directions.
+    const progress = markDone(today, coffee.id, minuteNow(today, christmasEve));
+    const [after] = tripModeDays([amsterdam], plans, { [amsterdam.id]: { [today.date]: progress } }, christmasEve);
+    expect(dayCoffees(after).map((place) => [place.name, place.addable])).toEqual([["Sango Coffee", false], ["Bocca", true], ["Lot Sixty One", false], ["Back to Black", true]]);
+    // Free to go any day, it can be added; booked, it can't.
+    const free = { ...today, cityTrip: { ...today.cityTrip, stops: today.cityTrip.stops.map((stop) => stop.id === lot.id ? { ...stop, day: null } : stop) } };
+    expect(dayCoffees(free).find((place) => place.name === "Lot Sixty One")?.addable).toBe(true);
+    const booked = { ...today, cityTrip: { ...today.cityTrip, stops: today.cityTrip.stops.map((stop) => stop.id === lot.id ? { ...stop, day: 0, fixedTime: "15:00" } : stop) } };
+    expect(dayCoffees(booked).find((place) => place.name === "Lot Sixty One")?.addable).toBe(false);
+  });
+
+  it("measures the detour on the way to the next visit, or back at the end of the day", () => {
+    const { amsterdam, plans, coffee, museum } = coffees();
+    const [today] = tripModeDays([amsterdam], plans, undefined, christmasEve);
+    const [bocca, lot] = dayCoffees(today);
+    // Halfway along the walk to the next visit, it's on the way; north of the hotel, it isn't.
+    expect(coffeeDetour(today, bocca)).toBe(0);
+    expect(coffeeDetour(today, lot)).toBe(15);
+    // From the phone, standing at the café.
+    expect(coffeeDetour(today, lot, north)).toBe(0);
+    // With everything done, it's the way back to the hotel from the phone.
+    let progress = markDone(today, coffee.id, minuteAt(amsterdam, 0, "10:15"));
+    progress = markDone({ ...today, progress }, museum.id, minuteAt(amsterdam, 0, "13:00"));
+    const [done] = tripModeDays([amsterdam], plans, { [amsterdam.id]: { [today.date]: progress } }, Temporal.Instant.from("2026-12-24T12:30:00Z"));
+    expect(nextVisit(done)).toBeUndefined();
+    expect(coffeeDetour(done, bocca, hotel)).toBe(16);
+  });
+
+  it("puts those that fit first, then the smallest detour", () => {
+    const { amsterdam, plans } = coffees(thursdayHours("08:00", "09:00"));
+    const [today] = tripModeDays([amsterdam], plans, undefined, christmasEve);
+    const ranked = rankedCoffees(today, dayCoffees(today), minuteAt(amsterdam, 0, "14:00"));
+    // Bocca is on the way but closed; of the two north, both 15 minutes out of the way, the nearer comes first.
+    expect(ranked.map(({ coffee, detour, fit }) => [coffee.name, detour, fit.fits])).toEqual([["Lot Sixty One", 15, true], ["Back to Black", 15, true], ["Bocca", 0, false]]);
+  });
+});
+
+function thursdayHours(from: string, to: string): Place["hours"] {
+  const [openHour, openMinute] = from.split(":").map(Number), [closeHour, closeMinute] = to.split(":").map(Number);
+  return [{ open: { day: 4, hour: openHour, minute: openMinute }, close: { day: 4, hour: closeHour, minute: closeMinute } }];
+}

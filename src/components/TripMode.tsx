@@ -2,14 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Temporal } from "@js-temporal/polyfill";
-import { ArrowUpRight, CarTaxiFront, Check, ChevronLeft, ChevronRight, Clock, Footprints, Heart, Hotel, LocateFixed, LockKeyhole, LogOut, Maximize2, Menu, Navigation, Plus, SkipForward, Star, Ticket as TicketIcon, TrainFront, Undo2, X } from "lucide-react";
+import { ArrowUpRight, CarTaxiFront, Check, ChevronLeft, ChevronRight, Clock, Coffee, Footprints, Heart, Hotel, LocateFixed, LockKeyhole, LogOut, Maximize2, Menu, Navigation, Plus, SkipForward, Star, Ticket as TicketIcon, TrainFront, Undo2, X } from "lucide-react";
 import type { DayProgress } from "@/lib/day-recovery";
 import { exportNote } from "@/lib/export";
 import { ticketsFor, type Ticket, type TicketPlace } from "@/lib/tickets";
 import type { Journey } from "@/lib/journey";
 import { journalEntry, type JournalAction } from "@/lib/journal";
 import { aboutLines, endpointKey, formatMinute, instantForMinute, isMustSee, tripDate, type SavedPlan, type Trip, type Visit } from "@/lib/trip";
-import { dayExtras, dayLabel, dayMeals, daySummary, directionsUrl, durationLabel, extraFit, extraFitLabel, leaveBy, markDone, markPending, markSkipped, mealSearch, mealSoon, minuteNow, nextVisit, placeDirections, rankedExtras, rankedShortPlans, shortPlanFit, shortPlans, startingDay, tripModeDays, visitStatus, walkDirections, type DayExtra, type ShortPlan, type TripModeDay } from "@/lib/trip-mode";
+import { coffeeDetour, dayCoffees, dayExtras, dayLabel, dayMeals, daySummary, directionsUrl, durationLabel, extraFit, extraFitLabel, leaveBy, markDone, markPending, markSkipped, mealSearch, mealSoon, minuteNow, nextVisit, placeDirections, rankedCoffees, rankedExtras, rankedShortPlans, shortPlanFit, shortPlans, startingDay, tripModeDays, visitStatus, walkDirections, type CoffeePlace, type DayExtra, type ShortPlan, type TripModeDay } from "@/lib/trip-mode";
 import { BottomSheet, type Snap } from "./BottomSheet";
 import { LegDetails } from "./LegDetails";
 import { MealGap } from "./MealGap";
@@ -64,12 +64,21 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
   const outings = useMemo(() => entry ? shortPlans(entry, extras) : [], [entry, extras]);
   const [planId, setPlanId] = useState<string | null>(null);
   const selectedPlan = outings.find((plan) => plan.id === planId);
-  const extraPins = useMemo(() => extras.map((extra) => {
-    const order = selectedPlan ? selectedPlan.stops.findIndex((stop) => stop.stopId === extra.stopId) + 1 : 0;
-    return { id: extra.stopId, name: extra.name, location: extra.location, ...(order ? { order } : {}) };
-  }), [extras, selectedPlan]);
-  const cardStatus = useMemo(() => canTrack && onTransport && entry ? transportStatus({ cities, plans, execution, transport }, entry.cityId, now) : null, [canTrack, onTransport, entry, cities, plans, execution, transport, now]);
+  // The city's coffee places for a quick coffee today; on the map while the list or one of them is showing.
+  const coffees = useMemo(() => entry?.isToday ? dayCoffees(entry) : [], [entry]);
+  const [list, setList] = useState<"extras" | "coffee" | null>(null);
+  const [coffeeId, setCoffeeId] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const selectedCoffee = coffeeId && coffeeId === selected ? coffees.find((coffee) => coffee.stopId === coffeeId) : undefined;
+  const coffeePins = useMemo(() => list === "coffee" || selectedCoffee ? coffees.filter((coffee) => !entry?.plan.visits.some((visit) => visit.stopId === coffee.stopId)) : [], [list, selectedCoffee, coffees, entry]);
+  const extraPins = useMemo(() => [
+    ...extras.filter((extra) => !coffeePins.some((coffee) => coffee.stopId === extra.stopId)).map((extra) => {
+      const order = selectedPlan ? selectedPlan.stops.findIndex((stop) => stop.stopId === extra.stopId) + 1 : 0;
+      return { id: extra.stopId, name: extra.name, location: extra.location, ...(order ? { order } : {}) };
+    }),
+    ...coffeePins.map((coffee) => ({ id: coffee.stopId, name: coffee.name, location: coffee.location, icon: "coffee" as const })),
+  ], [extras, selectedPlan, coffeePins]);
+  const cardStatus = useMemo(() => canTrack && onTransport && entry ? transportStatus({ cities, plans, execution, transport }, entry.cityId, now) : null, [canTrack, onTransport, entry, cities, plans, execution, transport, now]);
   const [snap, setSnap] = useState<Snap>("peek");
   const [menuOpen, setMenuOpen] = useState(false);
   const [sheetHeight, setSheetHeight] = useState(200);
@@ -79,7 +88,6 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
   const [fitToken, setFitToken] = useState(0);
   const [locationNote, setLocationNote] = useState("");
   const [undo, setUndo] = useState<Undo>();
-  const [extrasOpen, setExtrasOpen] = useState(false);
   const watch = useRef<number | null>(null);
   const pushed = useRef(0);
   const centreOnFix = useRef(false);
@@ -131,11 +139,11 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
   }
   function openMenu() { window.history.pushState(null, "", "#trip-menu"); pushed.current += 1; setMenuOpen(true); }
   function closeMenu() { if (window.location.hash === "#trip-menu") { pushed.current = Math.max(0, pushed.current - 1); window.history.back(); } setMenuOpen(false); }
-  function choose(next: TripModeDay) { setKey(next.key); setSelected(null); setPlanId(null); setExtrasOpen(false); setSnap("peek"); closeMenu(); }
+  function choose(next: TripModeDay) { setKey(next.key); setSelected(null); setPlanId(null); setList(null); setSnap("peek"); closeMenu(); }
   function step(direction: 1 | -1) {
     const index = days.findIndex((candidate) => candidate.key === entry?.key);
     const next = days[index + direction];
-    if (next) { setKey(next.key); setSelected(null); setPlanId(null); setExtrasOpen(false); }
+    if (next) { setKey(next.key); setSelected(null); setPlanId(null); setList(null); }
   }
   function locate(centre = true) {
     if (!navigator.geolocation) { setLocationNote("Location isn't available on this device."); return; }
@@ -154,7 +162,7 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
   }
 
   // Photos load for a place you tap, as in the planner.
-  const photoPlaceId = selected ? entry?.places[selected]?.id || entry?.trip.stops.find((stop) => stop.id === selected)?.placeId || extras.find((extra) => extra.stopId === selected)?.placeId || undefined : undefined;
+  const photoPlaceId = selected ? entry?.places[selected]?.id || entry?.trip.stops.find((stop) => stop.id === selected)?.placeId || extras.find((extra) => extra.stopId === selected)?.placeId || coffees.find((coffee) => coffee.stopId === selected)?.placeId || undefined : undefined;
   const photoKey = photoPlaceId ? `${entry?.cityId}:${photoPlaceId}` : null;
   const photo = usePlacePhotos(photoKey, photoPlaceId, photos);
   if (!entry) return null;
@@ -180,15 +188,18 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
   const favourite = (stopId: string) => Boolean(dayJournal.favourites?.includes(stopId));
   const journaling = Boolean(onJournal) && entry.started;
   // A meal the day leaves out, as it comes up, with places nearby to walk to; the owner's, as the lookup costs.
-  const meals = canTrack && entry.isToday && !selected && !selectedPlan && !extrasOpen ? dayMeals(entry).filter((gap) => mealSoon(gap, nowMinute)) : [];
+  const meals = canTrack && entry.isToday && !selected && !selectedPlan && !list ? dayMeals(entry).filter((gap) => mealSoon(gap, nowMinute)) : [];
   const selectedExtra = extras.find((extra) => extra.stopId === selected);
   const clock = (minute: number) => formatMinute(entry.cityTrip, entry.day, minute);
   // Adding a place replans today, which only the owner can do.
   const adding = Boolean(onAdjustToday) && entry.isToday;
   function addToday(extra: DayExtra) { const target = entry; exit(); onAdjustToday!(target.cityId, target.day, extra.stopId); }
-  function showExtra(extra: DayExtra) { setSelected(extra.stopId); setExtrasOpen(false); setSnap("peek"); }
+  function showExtra(extra: DayExtra) { setSelected(extra.stopId); setCoffeeId(null); setList(null); setSnap("peek"); }
+  function showCoffee(coffee: CoffeePlace) { setSelected(coffee.stopId); setCoffeeId(coffee.stopId); setList(null); setSnap("peek"); }
+  function openList(kind: "extras" | "coffee") { setSelected(null); setPlanId(null); setList(kind); setSnap("half"); }
+  const detourLabel = (minutes: number) => minutes ? `${durationLabel(minutes)} detour` : "On the way";
   function showPlan(plan: ShortPlan) {
-    setPlanId(plan.id); setSelected(null); setExtrasOpen(false); setSnap("half");
+    setPlanId(plan.id); setSelected(null); setList(null); setSnap("half");
     const middle = (key: "lat" | "lng") => plan.stops.reduce((sum, stop) => sum + stop.location[key], 0) / plan.stops.length;
     setCenterOn({ lat: middle("lat"), lng: middle("lng"), token: Date.now() });
   }
@@ -214,29 +225,31 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
     setUndo({ cityId: entry.cityId, date: entry.date, previous: entry.progress, message: wasDone ? `${stop.name} no longer marked done` : `${stop.name} no longer skipped` });
   }
 
-  function extraCard(extra: DayExtra) {
+  // An extra place, or a coffee place picked for a quick coffee, which says how far out of the way it is.
+  function extraCard(extra: DayExtra, coffee?: CoffeePlace) {
     const fit = entry.isToday ? extraFit(entry, extra, nowMinute, location) : undefined;
     const label = fit ? extraFitLabel(fit, clock) : "";
     const current = entry.cityTrip.stops.find((stop) => stop.id === extra.stopId);
     const hours = extra.open?.map(([start, end]) => `${clock(start)}–${clock(end)}`).join(", ");
+    const canAdd = adding && (!coffee || coffee.addable);
     return <div className="trip-card">
-      <div className="trip-card-label">Extra place{selectedPlan?.stops.some((stop) => stop.stopId === extra.stopId) ? <button type="button" className="chip" onClick={() => setSelected(null)}>Back to plan</button> : next && <button type="button" className="chip" onClick={() => setSelected(null)}>Back to next</button>}</div>
+      <div className="trip-card-label">{coffee ? <>Coffee<button type="button" className="chip" onClick={() => openList("coffee")}>Back to list</button></> : <>Extra place{selectedPlan?.stops.some((stop) => stop.stopId === extra.stopId) ? <button type="button" className="chip" onClick={() => setSelected(null)}>Back to plan</button> : next && <button type="button" className="chip" onClick={() => setSelected(null)}>Back to next</button>}</>}</div>
       <div className="trip-card-title"><h2>{extra.name}</h2></div>
-      <p className="trip-card-time">{durationLabel(extra.duration)}{fit ? ` · ${durationLabel(fit.away)} away` : ""}{!fit && hours ? ` · Open ${hours}` : ""}</p>
+      <p className="trip-card-time">{durationLabel(extra.duration)}{fit ? ` · ${durationLabel(fit.away)} away` : ""}{coffee && fit ? ` · ${detourLabel(coffeeDetour(entry, coffee, location))}` : ""}{!fit && hours ? ` · Open ${hours}` : ""}</p>
       {label && <p className={`trip-card-status ${fit?.fits ? "" : "skipped"}`}><Clock size={14} />{label}</p>}
       <PlacePhotos key={photoKey ?? extra.stopId} placeName={extra.name} variant="carousel" total={photo.total} frames={photo.frames} loading={photo.loading} errors={photo.errors} disabledMessage={photo.disabledMessage} onRequest={photo.request} onRetry={photo.retry} />
       {extra.note && <p className="stop-note">{extra.note}</p>}
       <PlaceAbout about={current?.about} />
       <div className="trip-card-actions">
-        {adding && <button type="button" className="button primary small" onClick={() => addToday(extra)}><Plus size={15} />Go here next</button>}
-        <a className={`button ${adding ? "secondary" : "primary"} small`} href={placeDirections({ id: extra.placeId, name: extra.name }, fit && !fit.walk ? "transit" : "walking")} target="_blank" rel="noreferrer"><Navigation size={15} />Directions</a>
+        {canAdd && <button type="button" className="button primary small" onClick={() => addToday(extra)}><Plus size={15} />Go here next</button>}
+        <a className={`button ${canAdd ? "secondary" : "primary"} small`} href={placeDirections({ id: extra.placeId, name: extra.name }, fit && !fit.walk ? "transit" : "walking")} target="_blank" rel="noreferrer"><Navigation size={15} />Directions</a>
       </div>
     </div>;
   }
 
   function extrasList() {
     return <div className="trip-card">
-      <div className="trip-card-label">Extra time<button type="button" className="chip" onClick={() => setExtrasOpen(false)}>Close</button></div>
+      <div className="trip-card-label">Extra time<button type="button" className="chip" onClick={() => setList(null)}>Close</button></div>
       {outings.length > 0 && <>
         <h3 className="extra-list-heading">Short plans</h3>
         <ul className="extra-list">{rankedShortPlans(entry, outings, nowMinute, location).map(({ plan, fit }) => {
@@ -250,6 +263,19 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
         return <li key={extra.stopId}>
           <button type="button" className="extra-list-place" onClick={() => showExtra(extra)}><strong>{extra.name}</strong><small>{durationLabel(extra.duration)} · {durationLabel(fit.away)} away{label ? ` · ${label}` : ""}</small></button>
           {adding && <button type="button" className={`button ${fit.fits ? "primary" : "secondary"} small`} aria-label={`Go to ${extra.name} next`} onClick={() => addToday(extra)}><Plus size={14} />Go next</button>}
+        </li>;
+      })}</ul>
+    </div>;
+  }
+
+  function coffeeList() {
+    return <div className="trip-card">
+      <div className="trip-card-label">Coffee<button type="button" className="chip" onClick={() => setList(null)}>Close</button></div>
+      <ul className="extra-list">{rankedCoffees(entry, coffees, nowMinute, location).map(({ coffee, fit, detour }) => {
+        const label = extraFitLabel(fit, clock);
+        return <li key={coffee.stopId}>
+          <button type="button" className="extra-list-place" onClick={() => showCoffee(coffee)}><strong>{coffee.name}</strong><small>{durationLabel(fit.away)} away · {detourLabel(detour)}{label ? ` · ${label}` : ""}</small></button>
+          {adding && coffee.addable && <button type="button" className={`button ${fit.fits ? "primary" : "secondary"} small`} aria-label={`Go to ${coffee.name} next`} onClick={() => addToday(coffee)}><Plus size={14} />Go next</button>}
         </li>;
       })}</ul>
     </div>;
@@ -275,7 +301,9 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
   }
 
   function card() {
-    if (extrasOpen && entry.isToday && extras.length) return extrasList();
+    if (list === "coffee" && coffees.length) return coffeeList();
+    if (list === "extras" && entry.isToday && extras.length) return extrasList();
+    if (selectedCoffee) return extraCard(selectedCoffee, selectedCoffee);
     if (selectedExtra) return extraCard(selectedExtra);
     if (selectedPlan) return planCard(selectedPlan);
     if (focus) {
@@ -327,7 +355,7 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
   const firstLeave = entry.plan.visits[0] ? leaveBy(entry.plan.visits[0]) : undefined;
   // Tapping the map closes an open place and brings the map to it, or lowers the day plan so the map shows.
   function backToMap() {
-    const place = selected ? entry.places[selected] ?? selectedExtra : undefined;
+    const place = selected ? entry.places[selected] ?? selectedExtra ?? selectedCoffee : undefined;
     setSelected(null); setPlanId(null); setSnap("peek");
     if (place) setCenterOn({ ...place.location, token: Date.now() });
   }
@@ -336,7 +364,7 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
 
   return <div className="trip-mode" role="dialog" aria-modal="true" aria-label={`Trip mode, ${entry.label}`}>
     <div className="trip-mode-map">
-      <TripMap trip={entry.trip} places={entry.places} schedule={{ generatedAt: "", warnings: [], omitted: [], days: [entry.plan] }} day={entry.plan.day} markerOrder={entry.plan.visits.map((visit) => visit.stopId)} selected={selected} onSelect={(id) => { setSelected(id === "hotel" ? null : id); setExtrasOpen(false); if (!id || !selectedPlan?.stops.some((stop) => stop.stopId === id)) setPlanId(null); if (id) setSnap("peek"); }} currentLocation={location} fitCurrentLocation={false} padding={padding} fitToken={fitToken} popup={false} zoomOnSelect markerStatus={markerStatus} extras={extraPins} centerOn={centerOn} onMapClick={backToMap} photoFrames={noPhotos} photoLoading={noPhotos} photoErrors={noPhotos} onPhotoRequest={() => {}} onPhotoRetry={() => {}} />
+      <TripMap trip={entry.trip} places={entry.places} schedule={{ generatedAt: "", warnings: [], omitted: [], days: [entry.plan] }} day={entry.plan.day} markerOrder={entry.plan.visits.map((visit) => visit.stopId)} selected={selected} onSelect={(id) => { setSelected(id === "hotel" ? null : id); setCoffeeId(id && coffeePins.some((coffee) => coffee.stopId === id) ? id : null); setList(null); if (!id || !selectedPlan?.stops.some((stop) => stop.stopId === id)) setPlanId(null); if (id) setSnap("peek"); }} currentLocation={location} fitCurrentLocation={false} padding={padding} fitToken={fitToken} popup={false} zoomOnSelect markerStatus={markerStatus} extras={extraPins} centerOn={centerOn} onMapClick={backToMap} photoFrames={noPhotos} photoLoading={noPhotos} photoErrors={noPhotos} onPhotoRequest={() => {}} onPhotoRetry={() => {}} />
     </div>
 
     <header className="trip-mode-bar">
@@ -350,6 +378,7 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
     </header>
 
     <div className="trip-mode-tools" style={{ bottom: Math.min(sheetHeight, sheetSizes.half) + 14 }}>
+      {entry.isToday && coffees.length > 0 && <button type="button" className="round-button" aria-label="Grab a coffee" aria-pressed={list === "coffee"} onClick={() => openList("coffee")}><Coffee size={18} /></button>}
       <button type="button" className="round-button" aria-label="Show my location" aria-pressed={Boolean(location)} onClick={() => locate(true)}><LocateFixed size={19} /></button>
       <button type="button" className="round-button" aria-label="Fit the day on the map" onClick={() => { setSelected(null); setPlanId(null); setFitToken((value) => value + 1); }}><Maximize2 size={18} /></button>
     </div>
@@ -378,7 +407,7 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
           const alternatives = stop?.alternativeGroup ? entry.plan.visits.filter((other) => other.stopId !== visit.stopId && entry.trip.stops.find((candidate) => candidate.id === other.stopId)?.alternativeGroup === stop.alternativeGroup).map((other) => stopName(other.stopId)) : [];
           return <div key={visit.stopId} className={`trip-timeline-stop ${status}`}>
             <LegDetails edge={visit.leg} places={entry.places} app={app} taxiFromHere={entry.isToday} />
-            <button type="button" className={`itinerary-stop ${selected === visit.stopId ? "selected" : ""} ${visit === next ? "next" : ""}`} onClick={() => { setSelected(visit.stopId); setSnap("peek"); }}>
+            <button type="button" className={`itinerary-stop ${selected === visit.stopId ? "selected" : ""} ${visit === next ? "next" : ""}`} onClick={() => { setSelected(visit.stopId); setCoffeeId(null); setSnap("peek"); }}>
               <span className="stop-number">{status === "done" ? <Check size={13} /> : index + 1}</span>
               <span className="stop-heading"><strong>{stopName(visit.stopId)}{isMustSee(entry.cityTrip.stops.find((candidate) => candidate.id === visit.stopId) ?? { priority: 1 }) && <Star size={12} className="must-see-icon" role="img" aria-label="Must-see" />}{favourite(visit.stopId) && <Heart size={12} className="favourite-icon" role="img" aria-label="Favourite" />}</strong><span>{formatMinute(entry.trip, entry.day, visit.start)} - {formatMinute(entry.trip, entry.day, visit.end)} · {visit.end - visit.start} min{status === "skipped" ? " · skipped" : ""}</span>{status === "pending" && rainAt(visit) !== undefined && <RainWarning chance={rainAt(visit)!} />}{alternatives.length > 0 && <span className="alternative-note">Alternative to {alternatives.join(", ")}; both fit</span>}</span>
               {stop?.fixedTime && <LockKeyhole size={15} />}
@@ -426,7 +455,8 @@ export function TripMode({ title, cities, plans, execution, start, canTrack, onP
         })}</div>
         <div className="trip-menu-footer">
           {onAdjustToday && entry.isToday && <button type="button" className="button secondary" onClick={() => { const target = entry; exit(); onAdjustToday(target.cityId, target.day); }}><ArrowUpRight size={16} />Running late? Adjust today</button>}
-          {entry.isToday && extras.length > 0 && <button type="button" className="button secondary" onClick={() => { closeMenu(); setSelected(null); setPlanId(null); setExtrasOpen(true); setSnap("half"); }}><Plus size={16} />Extra time? Add a place</button>}
+          {entry.isToday && extras.length > 0 && <button type="button" className="button secondary" onClick={() => { closeMenu(); openList("extras"); }}><Plus size={16} />Extra time? Add a place</button>}
+          {entry.isToday && coffees.length > 0 && <button type="button" className="button secondary" onClick={() => { closeMenu(); openList("coffee"); }}><Coffee size={16} />Grab a coffee</button>}
           <button type="button" className="button secondary" onClick={exit}><LogOut size={16} />Exit trip mode</button>
         </div>
       </nav>

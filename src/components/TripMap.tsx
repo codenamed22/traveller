@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { APIProvider, AdvancedMarker, InfoWindow, Map as GoogleMap, useMap } from "@vis.gl/react-google-maps";
 import { decode } from "@googlemaps/polyline-codec";
-import { Hotel, LocateFixed, MapPinned, Plus } from "lucide-react";
+import { Coffee, Hotel, LocateFixed, MapPinned, Plus } from "lucide-react";
 import type { Place, Schedule, StopAbout, TravelEdge, Trip } from "@/lib/trip";
 import type { PlacePhoto } from "@/lib/place-photos";
 import { placeMarkerLabel } from "@/lib/map-markers";
@@ -21,7 +21,7 @@ type Props = { trip: Trip; places: Record<string, Place>; schedule: Schedule | n
   // What a guide says about the selected place, shown in its popup.
   about?: StopAbout;
   // Places for spare time, as grey squares left out of the fit.
-  extras?: { id: string; name: string; location: { lat: number; lng: number }; placeId?: string; note?: string; order?: number }[] };
+  extras?: { id: string; name: string; location: { lat: number; lng: number }; placeId?: string; note?: string; order?: number; icon?: "coffee" }[] };
 
 // Room for the city and day chip and the route legend along the top (stacked on narrow screens) and the assistant tab on
 // the right, so no marker is fitted underneath them.
@@ -98,7 +98,7 @@ function MapContents({ trip, places, schedule, day, selected, onSelect, currentL
       const visitIndex = markerOrder?.indexOf(id) ?? -1;
       return places[id] && <AdvancedMarker key={id} position={places[id].location} title={trip.stops.find((stop) => stop.id === id)?.name ?? places[id].name} onClick={() => onSelect(id)}><span className={`place-marker ${selected === id ? "selected" : ""} ${markerOrder && visitIndex < 0 ? "unscheduled" : ""} ${markerStatus?.[id] ?? ""}`}>{placeMarkerLabel(id, index, markerOrder)}</span></AdvancedMarker>;
     })}
-    {extras?.map((extra) => <AdvancedMarker key={extra.id} position={extra.location} title={extra.name} onClick={() => onSelect(extra.id)}><span className={`extra-marker ${selected === extra.id || extra.order ? "selected" : ""}`}>{extra.order ?? <Plus size={15} strokeWidth={2.6} />}</span></AdvancedMarker>)}
+    {extras?.map((extra) => <AdvancedMarker key={extra.id} position={extra.location} title={extra.name} onClick={() => onSelect(extra.id)}><span className={`extra-marker ${selected === extra.id || extra.order ? "selected" : ""}`}>{extra.order ?? (extra.icon === "coffee" ? <Coffee size={14} strokeWidth={2.4} /> : <Plus size={15} strokeWidth={2.6} />)}</span></AdvancedMarker>)}
     {popup && selected && popupPlace && <InfoWindow position={popupPlace.location} onCloseClick={() => onSelect(null)} shouldFocus={false}>
       <div className="map-photo-popup"><h2>{popupPlace.name}</h2><PlacePhotos key={popupPlace.placeId} placeName={popupPlace.name} variant="popup" total={photoTotal} frames={photoFrames} loading={photoLoading} errors={photoErrors} disabledMessage={photoDisabledMessage} onRequest={(index) => onPhotoRequest(popupPlace.placeId, index)} onRetry={(index) => onPhotoRetry(popupPlace.placeId, index)} />{selected !== "hotel" && <PlaceAbout about={about} />}{extra?.note && <p className="stop-note">{extra.note}</p>}</div>
     </InfoWindow>}

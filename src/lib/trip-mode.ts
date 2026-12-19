@@ -1,11 +1,11 @@
 import { Temporal } from "@js-temporal/polyfill";
-import { dayProgressSchema, newDayProgress, recoveryMinute, type DayProgress } from "./day-recovery";
+import { dayMembers, dayProgressSchema, newDayProgress, recoveryMinute, type DayProgress } from "./day-recovery";
 import { routineGaps, type RoutineGap } from "./gaps";
 import type { Journey } from "./journey";
 import { meters } from "./nearby";
 import { legEnd } from "./transport";
 import { dayEnd, dayStart, planningKey, plannedStopIds, tripDate, type DayPlan, type Place, type RouteLeg, type SavedPlan, type Stop, type Trip, type Visit } from "./trip";
-import { openingIntervals } from "./visit-slots";
+import { openingIntervals, visitTiming } from "./visit-slots";
 
 // One day of an accepted itinerary as trip mode shows it. `trip` and `places` belong to the plan being shown (the accepted
 // snapshot, or today's replan); `cityTrip` is the city as it is now, which keys and validates day progress like the planner.
@@ -135,8 +135,11 @@ export function dayExtras(entry: TripModeDay, plans: Record<string, SavedPlan>, 
 // About how long getting somewhere takes: on foot up to 1.5 km, otherwise by transit, with a quarter more for streets and
 // ten minutes for waiting. The replan checks the real routes.
 export function travelEstimate(from: LatLng, to: LatLng) {
+  return Math.max(1, Math.round(travelMinutes(from, to)));
+}
+function travelMinutes(from: LatLng, to: LatLng) {
   const distance = meters(from, to) * 1.25;
-  return Math.max(1, Math.round(distance <= 1500 ? distance / 80 : 10 + distance / 330));
+  return distance <= 1500 ? distance / 80 : 10 + distance / 330;
 }
 
 // Whether an extra fits from now, roughly: getting there from the phone (while it's in the city) or the last place done
@@ -160,16 +163,22 @@ export function shortPlanFit(entry: TripModeDay, plan: ShortPlan, nowMinute: num
   });
 }
 
+const locationOf = (entry: TripModeDay, id: string) => entry.places[id]?.location ?? entry.cityTrip.stops.find((stop) => stop.id === id)?.location;
+const hotelOf = (entry: TripModeDay) => entry.places.hotel?.location ?? entry.cityTrip.hotelLocation;
+
+// Where you'd set off from for a place near `near`: the phone while it's in the city, else the last place done, else the hotel.
+function startFrom(entry: TripModeDay, here: LatLng | undefined, near: LatLng) {
+  const done = entry.progress?.completed.reduce<{ stopId: string; end: number } | undefined>((latest, visit) => !latest || visit.end > latest.end ? visit : latest, undefined);
+  return here && meters(here, near) < 25_000 ? here : (done && locationOf(entry, done.stopId)) || hotelOf(entry);
+}
+
 // Getting from where you are to `first`, then `visit` (open, and when it's over), then on from `last` to the next booking.
 function fitFrom(entry: TripModeDay, nowMinute: number, here: LatLng | undefined, first: LatLng, last: LatLng, visit: (arrive: number) => { leave: number; open: boolean; until?: number }): ExtraFit {
-  const done = entry.progress?.completed.reduce<{ stopId: string; end: number } | undefined>((latest, visit) => !latest || visit.end > latest.end ? visit : latest, undefined);
-  const hotel = entry.places.hotel?.location ?? entry.cityTrip.hotelLocation;
-  const at = (id: string) => entry.places[id]?.location ?? entry.cityTrip.stops.find((stop) => stop.id === id)?.location;
-  const from = here && meters(here, first) < 25_000 ? here : (done && at(done.stopId)) || hotel;
+  const from = startFrom(entry, here, first);
   const away = from ? travelEstimate(from, first) : 20;
   const { leave, open, until } = visit(Math.ceil(nowMinute) + away);
   const booked = entry.plan.visits.find((visit) => visit.start > nowMinute && visitStatus(entry.progress, visit.stopId) === "pending" && entry.trip.stops.find((stop) => stop.id === visit.stopId)?.fixedTime);
-  const bookedAt = booked && at(booked.stopId);
+  const bookedAt = booked && locationOf(entry, booked.stopId);
   const missesBooking = Boolean(booked && leave + (bookedAt ? travelEstimate(last, bookedAt) : 20) + 10 > booked.start);
   let end = Infinity;
   try { end = dayEnd(entry.cityTrip, entry.day); } catch { /* No end to check. */ }
@@ -278,6 +287,43 @@ export function extraFitLabel(fit: ExtraFit, clock: (minute: number) => string) 
 export function rankedExtras(entry: TripModeDay, extras: DayExtra[], nowMinute: number, here?: LatLng) {
   return extras.map((extra) => ({ extra, fit: extraFit(entry, extra, nowMinute, here) }))
     .sort((left, right) => Number(right.fit.fits) - Number(left.fit.fits) || left.fit.away - right.fit.away);
+}
+
+// The city's coffee places for a quick coffee: any on the list with a place on the map, but not one still to come today.
+// `addable` is whether today's replan can take it as the next place (not booked, not already today's, not kept for
+// another day); otherwise there are only directions.
+export type CoffeePlace = DayExtra & { addable: boolean };
+
+export function dayCoffees(entry: TripModeDay): CoffeePlace[] {
+  const today = new Set(entry.progress ? dayMembers(entry.stopIds, entry.progress) : entry.stopIds);
+  for (const visit of entry.plan.visits) today.add(visit.stopId);
+  return entry.cityTrip.stops.flatMap((stop): CoffeePlace[] => {
+    const place = entry.places[stop.id];
+    const location = place?.location ?? stop.location;
+    const placeId = place?.id || stop.placeId;
+    if (!placeId || !location || visitTiming(entry.cityTrip, stop, place).kind !== "coffee") return [];
+    if (today.has(stop.id) && visitStatus(entry.progress, stop.id) === "pending") return [];
+    let open: [number, number][] | null = null;
+    try { open = openingIntervals(entry.cityTrip, entry.day, place); } catch { open = null; }
+    const addable = !stop.fixedTime && !today.has(stop.id) && (stop.day === null || stop.day === entry.day);
+    return [{ stopId: stop.id, placeId, name: stop.name, location, duration: stop.duration, ...(stop.note ? { note: stop.note } : {}), open, addable }];
+  });
+}
+
+// About how much longer going by `place` makes the way to the next visit (or back at the end of the day), in minutes.
+export function coffeeDetour(entry: TripModeDay, place: Pick<DayExtra, "location">, here?: LatLng) {
+  const next = nextVisit(entry);
+  const to = (next && locationOf(entry, next.stopId)) || hotelOf(entry);
+  const from = startFrom(entry, here, place.location);
+  if (!from) return 0;
+  if (!to) return travelEstimate(from, place.location);
+  return Math.max(0, Math.round(travelMinutes(from, place.location) + travelMinutes(place.location, to) - travelMinutes(from, to)));
+}
+
+// Coffee places, those that fit first, then the smallest detour, then the nearest.
+export function rankedCoffees(entry: TripModeDay, coffees: CoffeePlace[], nowMinute: number, here?: LatLng) {
+  return coffees.map((coffee) => ({ coffee, fit: extraFit(entry, coffee, nowMinute, here), detour: coffeeDetour(entry, coffee, here) }))
+    .sort((left, right) => Number(right.fit.fits) - Number(left.fit.fits) || left.detour - right.detour || left.fit.away - right.fit.away);
 }
 
 export function durationLabel(minutes: number) {

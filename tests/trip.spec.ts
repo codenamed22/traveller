@@ -2241,6 +2241,85 @@ test("trip mode groups nearby extras into short plans to follow, without changin
   expect(errors).toEqual([]);
 });
 
+test("trip mode offers a quick coffee from the city's coffee places, nearest detour first", async ({ page }, testInfo) => {
+  // 10:00 in Paris on the first day.
+  await page.clock.install({ time: new Date("2026-10-13T08:00:00Z") });
+  const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
+  const cafe = (name: string, lat: number, extra: Partial<Trip["stops"][number]> = {}) => ({ ...newStop(name), placeId: `${name.toLowerCase().replaceAll(" ", "-")}-id`, location: { lat, lng: 2.35 }, kind: "coffee" as const, duration: 20, ...extra });
+  // The hotel is at 48.87 and today's next visit at 48.86: the roastery is halfway, the others north of the hotel.
+  const morning = cafe("Morning Coffee", 48.86);
+  const museum = { ...newStop("Museum"), placeId: "museum-id", location: { lat: 48.86, lng: 2.35 }, day: 0, fixedTime: "11:30", duration: 90 };
+  const roastery = cafe("Little Roastery", 48.865, { optional: true, spare: true });
+  const dayTwo = cafe("Day Two Coffee", 48.875);
+  const pinned = cafe("Pinned Coffee", 48.88, { day: 1 });
+  const trip: Trip = { ...newTrip(), city: "Paris", hotel: "Hotel", hotelPlaceId: "hotel-id", startDate: "2026-10-13", days: 2, timeZone: "Europe/Paris", dailyStart: "09:00", dailyEnd: "21:00", stops: [morning, museum, roastery, dayTwo, pinned] };
+  const walk = (day: number, from: string, to: string, minutes: number) => ({ day, from, to, mode: "WALK" as const, minutes, meters: 800 });
+  const at = (hour: number, minute = 0) => hour * 60 + minute;
+  const schedule = { generatedAt: "2026-10-12T08:00:00Z", warnings: [], omitted: [], days: [
+    { day: 0, date: "2026-10-13", visits: [
+      { stopId: morning.id, start: at(10, 30), end: at(10, 50), leg: walk(0, "hotel", morning.id, 17) },
+      { stopId: museum.id, start: at(11, 30), end: at(13), leg: walk(0, morning.id, museum.id, 1) },
+    ], returnLeg: walk(0, museum.id, "hotel", 17) },
+    { day: 1, date: "2026-10-14", visits: [
+      { stopId: dayTwo.id, start: at(9, 30), end: at(9, 50), leg: walk(1, "hotel", dayTwo.id, 9) },
+      { stopId: pinned.id, start: at(10, 30), end: at(10, 50), leg: walk(1, dayTwo.id, pinned.id, 9) },
+    ], returnLeg: walk(1, pinned.id, "hotel", 17) },
+  ] };
+  const place = (id: string, name: string, lat: number) => ({ id, name, address: `${name}, Paris`, location: { lat, lng: 2.35 } });
+  const plan = persistedPlan(schedule, trip, { hotel: place("hotel-id", "Hotel", 48.87), ...Object.fromEntries([morning, museum, dayTwo, pinned].map((stop) => [stop.id, place(stop.placeId!, stop.name, stop.location.lat)])) });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Connections and settings" }).click();
+  await page.getByLabel("Open trip backup").setInputFiles({ name: "coffee.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ trip, plan })) });
+  await page.keyboard.press("Escape");
+  if (testInfo.project.name === "mobile") await page.getByRole("button", { name: "Today's plan" }).click();
+  else await page.getByRole("button", { name: "Trip mode" }).click();
+  const tripMode = page.getByRole("dialog", { name: "Trip mode, Day 1 · Tue 13 Oct" });
+  await expect(tripMode.locator(".trip-card")).toContainText("Morning Coffee");
+
+  // From the map: the coffee places except the one still to come today, those on the way first.
+  await tripMode.getByRole("button", { name: "Grab a coffee" }).click();
+  const card = tripMode.locator(".trip-card");
+  await expect(card).toContainText("Coffee");
+  const list = tripMode.locator(".extra-list li");
+  await expect(list).toHaveText([
+    /^Little Roastery9 min away · On the way · Fits before your 11:30 booking/,
+    /^Day Two Coffee9 min away · 8 min detour · Fits before your 11:30 booking/,
+    /^Pinned Coffee17 min away · 18 min detour · Fits before your 11:30 booking/,
+  ]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("trip-mode-coffee.png") });
+
+  // One kept for another day has directions only.
+  await expect(list.filter({ hasText: "Pinned Coffee" }).getByRole("button", { name: /^Go to/ })).toHaveCount(0);
+  await list.filter({ hasText: "Pinned Coffee" }).locator(".extra-list-place").click();
+  await expect(card).toContainText("Coffee");
+  await expect(card.getByRole("heading", { name: "Pinned Coffee" })).toBeVisible();
+  await expect(card).toContainText("20 min · 17 min away · 18 min detour");
+  await expect(card.getByRole("button", { name: "Go here next" })).toHaveCount(0);
+  const directions = new URL((await card.getByRole("link", { name: "Directions" }).getAttribute("href"))!);
+  expect([directions.searchParams.get("destination_place_id"), directions.searchParams.get("travelmode")]).toEqual(["pinned-coffee-id", "walking"]);
+  await card.getByRole("button", { name: "Back to list" }).click();
+  await expect(list).toHaveCount(3);
+  await card.getByRole("button", { name: "Close" }).click();
+  await expect(card).toContainText("Morning Coffee");
+
+  // Not on a day still to come.
+  await tripMode.getByRole("button", { name: "Next day" }).click();
+  const dayTwoMode = page.getByRole("dialog", { name: "Trip mode, Day 2 · Wed 14 Oct" });
+  await expect(dayTwoMode.getByRole("button", { name: "Grab a coffee" })).toHaveCount(0);
+  await dayTwoMode.getByRole("button", { name: "Previous day" }).click();
+
+  // From the menu too; one planned for another day can still go next today.
+  await tripMode.getByRole("button", { name: "Trip menu" }).click();
+  await tripMode.getByRole("navigation", { name: "Trip days" }).getByRole("button", { name: "Grab a coffee" }).click();
+  await tripMode.getByRole("button", { name: "Go to Day Two Coffee next" }).click();
+  await expect(tripMode).toHaveCount(0);
+  const dialog = page.getByRole("dialog", { name: "Today", exact: true });
+  await expect(dialog.locator(".planning-visit", { hasText: "Day Two Coffee" })).toContainText("20 min");
+  await expect(dialog.getByLabel("Next destination")).toHaveValue(dayTwo.id);
+  expect(errors).toEqual([]);
+});
+
 test("adds a day to a city up to the next city's first day", async ({ page }, testInfo) => {
   await page.goto("/");
   await page.getByRole("button", { name: "New trip", exact: true }).click();
