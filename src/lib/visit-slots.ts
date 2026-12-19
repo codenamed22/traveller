@@ -13,8 +13,10 @@ export type AlternativeGroup = { key: string; stopIds: string[]; required: boole
 export const slotLabels: Record<VisitSlot, string> = { breakfast: "Breakfast", morning: "Morning", lunch: "Lunch", afternoon: "Afternoon", dinner: "Dinner", evening: "Evening", any: "Any time" };
 export const kindLabels: Record<VisitKind, string> = { meal: "Meal", snack: "Snack", coffee: "Coffee", sight: "Sight", walk: "Walk", activity: "Activity", nightlife: "Nightlife" };
 export const timingSourceLabels: Record<TimingSource, string> = { set: "your choice", research: "timing research", itinerary: "original itinerary time", note: "from the itinerary text", place: "Google place type" };
-// A meal not marked as breakfast, lunch or dinner is one of the day's two main meals.
-export const dailyCaps: Record<CapCategory, number> = { breakfast: 1, lunch: 1, dinner: 1, meal: 2, coffee: 2 };
+// A meal not marked as breakfast, lunch or dinner is one of the day's two main meals. Coffee has no cap; each day aims
+// for `dailyCoffeeTarget` instead, from the trip's coffee places, when they are close enough.
+export const dailyCaps: Record<CapCategory, number> = { breakfast: 1, lunch: 1, dinner: 1, meal: 2, coffee: Infinity };
+export const dailyCoffeeTarget = 2;
 
 // Windows constrain the visit start. Weights are travel-minute equivalents per minute outside the window.
 const slotWindows: Record<Exclude<VisitSlot, "any" | "evening">, { start: string; end: string; weight: number }> = {

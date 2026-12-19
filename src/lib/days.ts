@@ -1,6 +1,6 @@
 import { bookingConflicts, PlanningError, planningEngine } from "./planner";
 import { dayEnd, dayStart, minuteAt, planningPreferences, type Place, type Stop, type Trip } from "./trip";
-import { alternativeGroups, capCategory, dailyCaps, isRequiredStop, mealCover, mealWindowsToCover, morningCafe, morningCafeDay, visitHours, type CapCategory } from "./visit-slots";
+import { alternativeGroups, capCategory, dailyCaps, dailyCoffeeTarget, isRequiredStop, mealCover, mealWindowsToCover, morningCafe, morningCafeDay, visitHours, type CapCategory } from "./visit-slots";
 
 export async function assignDays(input: Trip, locations: Record<string, Place["location"]>, places: Record<string, Place> = {}): Promise<Trip> {
   const conflicts = bookingConflicts(input);
@@ -40,9 +40,12 @@ export async function assignDays(input: Trip, locations: Record<string, Place["l
         const point = locations[stop.id];
         const center = centers[window.day];
         const distance = Math.hypot((point.lng - center.lng) * Math.cos(center.lat * Math.PI / 180), point.lat - center.lat) * 111;
+        // A coffee place kept for spare time is only offered to a day around it; the day's own plan decides.
+        if (stop.spare && distance > 3) return;
         model.addVar(0, 1);
         model.changeColIntegrality(columns, highs.constants.variableType.integer);
-        model.changeColCost(columns, Math.min(distance, 1000) + (isRequiredStop(stop, alternatives) ? 0 : -1_000_000 * stop.priority));
+        // A coffee place kept for spare time earns nothing of its own; only a day short of coffees pays for it.
+        model.changeColCost(columns, Math.min(distance, 1000) + (isRequiredStop(stop, alternatives) || stop.spare ? 0 : -1_000_000 * stop.priority));
         choices.push({ stop, day: window.day, window: index, column: columns++ });
       });
       addRow(choices.filter((choice) => choice.stop.id === stop.id).map((choice) => [choice.column, 1]), isRequiredStop(stop, alternatives) ? 1 : 0, 1);
@@ -53,7 +56,7 @@ export async function assignDays(input: Trip, locations: Record<string, Place["l
       const dayChoices = choices.filter((choice) => choice.day === day);
       addRow(dayChoices.map((choice) => [choice.column, 1]), 0, planningPreferences(input).maxStopsPerDay - booked.filter((stop) => stop.day === day).length);
       addRow([...dayChoices.map((choice): [number, number] => [choice.column, choice.stop.duration]), [0, -1]], -highs.infinity, -bookedLoad[day]);
-      // Spread meals and coffee across days; exceeding a cap is allowed but costs more than an optional visit is worth.
+      // Spread meals across days; exceeding a cap is allowed but costs more than an optional visit is worth.
       for (const category of Object.keys(dailyCaps) as CapCategory[]) {
         const members = dayChoices.filter((choice) => capCategory(input, choice.stop, places[choice.stop.id]) === category);
         const booked = input.stops.filter((stop) => stop.fixedTime && stop.day === day && capCategory(input, stop, places[stop.id]) === category).length;
@@ -62,15 +65,24 @@ export async function assignDays(input: Trip, locations: Record<string, Place["l
         model.changeColCost(columns, 2_000_000);
         addRow([...members.map((choice): [number, number] => [choice.column, 1]), [columns++, -1]], -highs.infinity, dailyCaps[category] - booked);
       }
+      // Each coffee the day falls short of its target costs as much as a missing meal; the day's own plan then keeps a
+      // coffee place kept for spare time only when it is close enough.
+      const coffees = dayChoices.filter((choice) => capCategory(input, choice.stop, places[choice.stop.id]) === "coffee");
+      const bookedCoffees = input.stops.filter((stop) => stop.fixedTime && stop.day === day && capCategory(input, stop, places[stop.id]) === "coffee").length;
+      if (coffees.length && bookedCoffees < dailyCoffeeTarget) {
+        model.addVar(0, dailyCoffeeTarget);
+        model.changeColCost(columns, 60);
+        addRow([...coffees.map((choice): [number, number] => [choice.column, 1]), [columns++, 1]], dailyCoffeeTarget - bookedCoffees, highs.infinity);
+      }
       // A café for each morning and a lunch and dinner for each day that takes them in, from the trip's own places;
-      // missing one costs more than a long way across town.
+      // missing one costs more than a long way across town. A coffee place kept for spare time isn't taken from afar.
       const cover = (members: typeof dayChoices, cost: number) => {
         if (!members.length) return;
         model.addVar(0, 1);
         model.changeColCost(columns, cost);
         addRow([...members.map((choice): [number, number] => [choice.column, 1]), [columns++, 1]], 1, highs.infinity);
       };
-      if (morningCafeDay(input, day) && !input.stops.some((stop) => stop.fixedTime && stop.day === day && morningCafe(input, stop, places[stop.id]))) cover(dayChoices.filter((choice) => morningCafe(input, choice.stop, places[choice.stop.id])), 200);
+      if (morningCafeDay(input, day) && !input.stops.some((stop) => stop.fixedTime && stop.day === day && morningCafe(input, stop, places[stop.id]))) cover(dayChoices.filter((choice) => !choice.stop.spare && morningCafe(input, choice.stop, places[choice.stop.id])), 200);
       for (const { meal } of mealWindowsToCover(input, day)) cover(dayChoices.filter((choice) => { const covers = mealCover(input, choice.stop, places[choice.stop.id]); return covers === meal || covers === "either"; }), 60);
     }
     model.run();

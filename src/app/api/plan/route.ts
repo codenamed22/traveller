@@ -12,7 +12,7 @@ export async function POST(request: Request) {
     const owner = await requireOwner(request);
     const { trip: input, operationId, mode, plan } = z.object({ trip: tripSchema, operationId: z.uuid(), mode: z.enum(["check", "plan", "refresh"]).default("plan"), plan: savedPlanSchema.optional() }).strict()
       .refine((input) => (input.mode === "refresh") === Boolean(input.plan), "Only itinerary refresh requires a saved plan.").parse(await readJson(request, 3_500_000));
-    // Places kept for spare time are never planned.
+    // Places kept for spare time are never planned, except coffee places, which may make up a day's coffees.
     const trip = planningTrip(input);
     if (mode === "check") {
       const booked = trip.stops.filter((stop) => stop.fixedTime);

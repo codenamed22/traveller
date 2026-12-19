@@ -1,6 +1,6 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { z } from "zod";
-import { allowsTravelEdge, dayEnd, dayPlanSchema, instantForMinute, minuteAt, placeSchema, planningTrip, returnDeadline, tripDate, tripSchema, type DayPlan, type TravelEdge, type Trip } from "./trip";
+import { allowsTravelEdge, dayEnd, dayPlanSchema, instantForMinute, minuteAt, placeSchema, returnDeadline, tripDate, tripSchema, withoutSpare, type DayPlan, type TravelEdge, type Trip } from "./trip";
 import { earliestStart } from "./visit-slots";
 
 const idsSchema = z.array(z.uuid()).max(60).refine((ids) => new Set(ids).size === ids.length, "Visits must be unique.");
@@ -49,7 +49,7 @@ export function liveRouteKey(edge?: TravelEdge) { return edge ? JSON.stringify([
 export function recoveryPlanKey(trip: Trip, day: number, stopIds: string[]) {
   const parsed = tripSchema.safeParse(trip);
   // A place kept for spare time leaves today's progress as it is.
-  const canonical = planningTrip(parsed.success ? parsed.data : trip);
+  const canonical = withoutSpare(parsed.success ? parsed.data : trip);
   return JSON.stringify({ ...canonical, hotelLocation: undefined, stops: canonical.stops.map((stop) => ({ ...stop, location: undefined, source: "", sourceUrl: undefined, about: undefined })), day, stopIds });
 }
 export function newDayProgress(trip: Trip, day: number, stopIds: string[]): DayProgress {

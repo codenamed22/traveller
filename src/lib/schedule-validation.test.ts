@@ -24,6 +24,15 @@ describe("independent schedule validator", () => {
     const planned = { ...schedule, days: [{ ...schedule.days[0], visits: [...schedule.days[0].visits, { stopId: park.id, start: 670, end: 715, leg }], returnLeg: { ...leg, from: park.id, to: "hotel" } }] };
     expect(validateSchedule(withPark, planned)).not.toEqual([]);
   });
+  it("lets a coffee place kept for spare time be planned, or not, with no omission to explain", () => {
+    const { trip, schedule } = fixture();
+    const cafe = { ...newStop("Café"), placeId: "g-cafe", kind: "coffee" as const, optional: true, spare: true as const };
+    const withCafe = { ...trip, stops: [...trip.stops, cafe] };
+    expect(validateSchedule(withCafe, schedule)).toEqual([]);
+    const leg: TravelEdge = { day: 0, from: trip.stops[0].id, to: cafe.id, mode: "WALK", minutes: 10, meters: 700 };
+    const planned = { ...schedule, days: [{ ...schedule.days[0], visits: [...schedule.days[0].visits, { stopId: cafe.id, start: 670, end: 715, leg }], returnLeg: { ...leg, from: cafe.id, to: "hotel" } }] };
+    expect(validateSchedule(withCafe, planned)).toEqual([]);
+  });
   it("rejects late arrival, moved bookings, and missing required stops", () => {
     const { trip, schedule } = fixture();
     schedule.days[0].visits[0].leg.minutes = 55;

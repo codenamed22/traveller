@@ -1,5 +1,6 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { z } from "zod";
+import { visitTiming } from "./visit-slots";
 
 export const maxStopsPerCity = 60;
 export const timeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time such as 09:30.");
@@ -34,7 +35,8 @@ export const stopSchema = z.object({
   fixedTime: timeSchema.nullable(),
   buffer: z.number().int().min(0).max(120),
   optional: z.boolean(),
-  // Kept for spare time: never planned, offered in trip mode when there's time, and added to that day alone.
+  // Kept for spare time: offered in trip mode when there's time, and added to that day alone. Never planned, except a
+  // coffee place, which may make up a day's two coffees.
   spare: z.literal(true).optional(),
   priority: z.number().int().min(1).max(5),
   mode: modeSchema,
@@ -207,8 +209,8 @@ export type Place = { id: string; name: string; address: string; location: { lat
 export type DayTripSuggestion = { name: string; stopIds: string[]; distanceKm: number; from: "hotel" | "places" };
 
 export function suggestDayTrips(input: Trip, places: Record<string, Pick<Place, "location"> & Partial<Pick<Place, "address">>> = {}, minDistanceKm = 15, linkKm = 5): DayTripSuggestion[] {
-  // Places kept for spare time are never planned, so never grouped either.
-  const trip = planningTrip(input);
+  // Places kept for spare time are never grouped.
+  const trip = withoutSpare(input);
   const located = trip.stops.flatMap((stop) => { const location = places[stop.id]?.location ?? stop.location; return location ? [location] : []; });
   const median = (values: number[]) => values.sort((left, right) => left - right)[Math.floor(values.length / 2)];
   const known = places.hotel?.location ?? trip.hotelLocation;
@@ -369,7 +371,7 @@ export function planningKey(trip: Trip | undefined, planned: ReadonlySet<string>
   if (!trip) return "";
   const parsed = tripSchema.safeParse(trip);
   const checked = parsed.success ? parsed.data : trip;
-  // Places kept for spare time aren't planned, so adding one leaves the plan as it is.
+  // Places kept for spare time aren't planned (except coffee places), so adding one leaves the plan as it is.
   const canonical = planningTrip(omitted.length ? { ...checked, stops: checked.stops.map((stop) => {
     if (!stop.spare || !omitted.includes(stop.id)) return stop;
     const { spare, ...rest } = stop;
@@ -385,9 +387,16 @@ export function planningKey(trip: Trip | undefined, planned: ReadonlySet<string>
   }) });
 }
 
-// The trip as the planner sees it: without the places kept for spare time.
+// The trip as the planner sees it: without the places kept for spare time, except coffee places on the map, which may
+// make up a day's two coffees. Whether a place is coffee is read from the place itself, not Google's details, so the
+// browser and the planner agree.
 export function planningTrip(trip: Trip): Trip {
-  const spare = new Set(trip.stops.filter((stop) => stop.spare).map((stop) => stop.id));
+  return withoutSpare(trip, (stop) => Boolean(stop.placeId) && visitTiming(trip, stop).kind === "coffee");
+}
+
+// The trip without the places kept for spare time, but those `keep` accepts.
+export function withoutSpare(trip: Trip, keep: (stop: Stop) => boolean = () => false): Trip {
+  const spare = new Set(trip.stops.filter((stop) => stop.spare && !keep(stop)).map((stop) => stop.id));
   if (!spare.size) return trip;
   return {
     ...trip, stops: trip.stops.filter((stop) => !spare.has(stop.id)),

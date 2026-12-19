@@ -223,6 +223,19 @@ describe("planning key", () => {
     expect(stopSchema.safeParse(lassi).success).toBe(true);
   });
 
+  it("keeps a coffee place kept for spare time in planning, when it's on the map, to make up a day's coffees", () => {
+    const charminar = { ...newStop("Charminar"), placeId: "g-charminar" };
+    const nimrah = { ...newStop("Nimrah Cafe"), placeId: "g-nimrah", kind: "coffee" as const, optional: true, spare: true as const };
+    const lassi = { ...newStop("Lassi stall"), placeId: "g-lassi", optional: true, spare: true as const };
+    const unmapped = { ...newStop("Irani chai"), kind: "coffee" as const, optional: true, spare: true as const };
+    const group = { id: crypto.randomUUID(), name: "Old City", stopIds: [charminar.id, nimrah.id, lassi.id], allowedDays: [0], exclusive: false };
+    const city = { ...newTrip(), city: "Hyderabad", hotel: "Taj Krishna", timeZone: "Asia/Kolkata", stops: [charminar, nimrah, lassi, unmapped], dayGroups: [group] };
+    expect(planningTrip(city)).toEqual({ ...city, stops: [charminar, nimrah], dayGroups: [{ ...group, stopIds: [charminar.id, nimrah.id] }] });
+    // So changing it changes what the plan depends on; changing the other places kept for spare time doesn't.
+    expect(planningKey({ ...city, stops: [charminar, { ...nimrah, duration: 15 }, lassi, unmapped] })).not.toBe(planningKey(city));
+    expect(planningKey({ ...city, stops: [charminar, nimrah, { ...lassi, duration: 15 }, { ...unmapped, duration: 15 }] })).toBe(planningKey(city));
+  });
+
   it("keeps a plan current when a place it left out is kept for spare time, but not one it planned", () => {
     const charminar = { ...newStop("Charminar"), placeId: "g-charminar" };
     const lassi = { ...newStop("Lassi stall"), placeId: "g-lassi", optional: true };

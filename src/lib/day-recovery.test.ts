@@ -100,6 +100,12 @@ describe("day recovery", () => {
     option.day.returnLeg!.assumed = true;
     expect(validateDayRecovery(request, option).join(" ")).toContain("actual date");
   });
+  it("leaves today's progress as it is when a coffee place is kept for spare time", () => {
+    const request = fixture();
+    const before = recoveryPlanKey(request.trip, 0, request.stopIds);
+    request.trip.stops.push({ ...newStop("Café"), placeId: "g-cafe", kind: "coffee", optional: true, spare: true });
+    expect(recoveryPlanKey(request.trip, 0, request.stopIds)).toBe(before);
+  });
   it("fits in a place from spare time, keeps it with the day once added, and lets go of it on undo", () => {
     const request = fixture();
     const park = { ...newStop("Park"), optional: true, spare: true as const, duration: 30 };

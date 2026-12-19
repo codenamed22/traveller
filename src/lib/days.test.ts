@@ -26,4 +26,16 @@ describe("large itinerary day assignment", () => {
     expect(grouped.stops[1].day).toBe(1);
     await expect(assignDays({ ...trip, stops: trip.stops.map((stop) => ({ ...stop, optional: false })) }, locations)).rejects.toThrow("daily limits");
   });
+  it("gives a coffee place kept for spare time to a day short of coffees, but not one far away", async () => {
+    const cafe = (name: string, day: number | null, spare = false) => ({ ...newStop(name), kind: "coffee" as const, duration: 30, day, ...(spare ? { optional: true, spare: true as const } : {}) });
+    const [toki, fuku] = [cafe("Toki", 0), cafe("Fuku", 0)];
+    const museum = { ...newStop("Museum"), kind: "sight" as const, duration: 120, day: 1 };
+    const [near, far] = [cafe("Near café", null, true), cafe("Far café", null, true)];
+    const trip = { ...newTrip(), days: 2, stops: [toki, fuku, museum, near, far] };
+    // Day 1 is in the east; the near café is beside day 2's museum, the far one 40 km out.
+    const at: Record<string, { lat: number; lng: number }> = { hotel: { lat: 48.85, lng: 2.35 }, [toki.id]: { lat: 48.85, lng: 2.40 }, [fuku.id]: { lat: 48.85, lng: 2.40 }, [museum.id]: { lat: 48.85, lng: 2.30 }, [near.id]: { lat: 48.851, lng: 2.301 }, [far.id]: { lat: 49.2, lng: 2.30 } };
+    const grouped = await assignDays(trip, at);
+    expect(grouped.stops.find((stop) => stop.id === near.id)?.day).toBe(1);
+    expect(grouped.stops.some((stop) => stop.id === far.id)).toBe(false);
+  });
 });

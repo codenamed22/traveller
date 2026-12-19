@@ -1,9 +1,10 @@
 import { squeezeInNote, type Schedule, type Trip } from "@/lib/trip";
 
 // Places left out of a plan, each with the gap where it could still be squeezed in, if one fits, and the places kept for
-// spare time, which trip mode offers when there's time.
+// spare time, which trip mode offers when there's time (but a coffee place the plan took to make up a day's coffees).
 export function OmittedPlaces({ trip, schedule }: { trip: Trip; schedule: Schedule }) {
-  const spare = trip.stops.filter((stop) => stop.spare);
+  const planned = new Set(schedule.days.flatMap((day) => day.visits.map((visit) => visit.stopId)));
+  const spare = trip.stops.filter((stop) => stop.spare && !planned.has(stop.id));
   return <>
     {schedule.omitted.length > 0 && <div className="notice warning omitted-places"><strong>Optional places not scheduled</strong><ul>{schedule.omitted.map((id) => {
       const fit = schedule.squeezeIns?.find((squeeze) => squeeze.stopId === id);

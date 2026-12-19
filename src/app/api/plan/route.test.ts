@@ -46,12 +46,13 @@ describe("planning request boundaries", () => {
     expect((await POST(refreshRequest())).status).toBe(401);
     expect(mocks.reserveUsage).not.toHaveBeenCalled();
   });
-  it("plans without the places kept for spare time", async () => {
+  it("plans without the places kept for spare time, but coffee places that may make up a day's coffees", async () => {
     const museum = { ...newStop("Museum"), placeId: "museum" };
     const park = { ...newStop("Park"), placeId: "park", optional: true, spare: true as const };
-    const trip = { ...newTrip(), city: "Paris", hotel: "Hotel", hotelPlaceId: "hotel", days: 1, stops: [museum, park] };
+    const cafe = { ...newStop("Café"), placeId: "cafe", kind: "coffee" as const, optional: true, spare: true as const };
+    const trip = { ...newTrip(), city: "Paris", hotel: "Hotel", hotelPlaceId: "hotel", days: 1, stops: [museum, park, cafe] };
     expect((await POST(request(trip))).status).toBe(200);
-    expect(mocks.planWithGoogle).toHaveBeenCalledWith({ ...trip, stops: [museum] }, expect.anything());
+    expect(mocks.planWithGoogle).toHaveBeenCalledWith({ ...trip, stops: [museum, cafe] }, expect.anything());
   });
   it("returns an untimed provisional outline without exposing a schedule", async () => {
     const stop = newStop("Day-trip visit");

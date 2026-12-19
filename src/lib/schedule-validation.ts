@@ -70,7 +70,8 @@ export function validateSchedule(input: Trip, schedule: Schedule, boundary?: Sch
   if (omitted.size !== schedule.omitted.length) errors.push("Repeated omitted stop.");
   for (const stop of trip.stops) {
     if (!seen.has(stop.id) && isRequiredStop(stop, alternatives)) errors.push(`${stop.name}: required stop is missing.`);
-    if (!seen.has(stop.id) && !omitted.has(stop.id)) errors.push(`${stop.name}: omission is not explained.`);
+    // A coffee place kept for spare time is planned only to make up a day's coffees; otherwise it is simply not used.
+    if (!seen.has(stop.id) && !omitted.has(stop.id) && !stop.spare) errors.push(`${stop.name}: omission is not explained.`);
     if (seen.has(stop.id) && omitted.has(stop.id)) errors.push(`${stop.name}: both scheduled and omitted.`);
   }
   for (const stopId of omitted) if (!stops.has(stopId)) errors.push("Unknown omitted stop.");

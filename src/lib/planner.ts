@@ -2,7 +2,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import loadHighs from "highs";
 import { allowsTravelEdge, allowsVisitPair, bookingConflicts, dayEnd, dayStart, directDeparture, endpointKey, formatMinute, lateBookings, sightseeingEnd, groupAllowedDays, minuteAt, planningPreferences, returnDeadline, stopAllowedOnDay, tripDate, tripForDay, tripSchema, type Place, type Stop, type PlanningFailureCode, type PlanningFix, type Schedule, type SqueezeIn, type TravelEdge, type Trip } from "./trip";
 import { splitVisits, validateSchedule, type ScheduleBoundary } from "./schedule-validation";
-import { alternativeGroups, capCategory, dailyCaps, earlyCafeMinutes, earliestStart, foodGap, foodKind, isRequiredStop, mealCover, mealGapMinutes, mealGaps, mealWindowsToCover, morningCafe, morningCafeDay, openingIntervals, relaxAlternatives, snackGapMinutes, timeTarget, visitHours, visitTiming, type AlternativeGroup, type CapCategory, type FoodKind, type MealSlot } from "./visit-slots";
+import { alternativeGroups, capCategory, dailyCaps, dailyCoffeeTarget, earlyCafeMinutes, earliestStart, foodGap, foodKind, isRequiredStop, mealCover, mealGapMinutes, mealGaps, mealWindowsToCover, morningCafe, morningCafeDay, openingIntervals, relaxAlternatives, snackGapMinutes, timeTarget, visitHours, visitTiming, type AlternativeGroup, type CapCategory, type FoodKind, type MealSlot } from "./visit-slots";
 
 export { bookingConflicts } from "./trip";
 
@@ -53,7 +53,8 @@ const mealShortfall = (trip: Trip, schedule: Pick<Schedule, "days">, places?: Re
 // A second member of a "this or that" group is worth this many travel minutes per priority point: kept when nearby,
 // dropped when it would need a detour. The first member is always required by the group row.
 const alternativeBonus = 45;
-// Except food and drink: "Wide Awake or MOK" means one coffee, so a second café or restaurant is never worth keeping.
+// Except food and drink: "Wide Awake or MOK" means one coffee, so a second café or restaurant is worth nothing of its
+// own; a second café is kept only to make up the day's coffees (`coffeeMissPenalty`).
 function extraAlternativeBonus(trip: Pick<Trip, "stops">, stop: Trip["stops"][number], place?: Place) {
   const kind = visitTiming(trip, stop, place).kind;
   return kind === "coffee" || kind === "meal" || kind === "snack" ? 0 : alternativeBonus * stop.priority;
@@ -62,6 +63,12 @@ function extraAlternativeBonus(trip: Pick<Trip, "stops">, stop: Trip["stops"][nu
 // minutes swing with the departure time; distance does not, so near-ties go to the compact route instead of a zig-zag.
 const distanceWeight = 1.5;
 const travelCost = (edge: Pick<TravelEdge, "minutes" | "meters">) => edge.minutes + distanceWeight * edge.meters / 1000;
+
+// Each coffee a day falls short of `dailyCoffeeTarget` costs as much as 20 more minutes on foot, so a café is added to a
+// day, or moved to it, when that costs at most about 20 minutes of extra travel. A coffee place kept for spare time
+// (a fill-in) is worth nothing else: it is planned only for this. Not for the rest of a day under way.
+const coffeeMissPenalty = travelCost({ minutes: 20, meters: 20 * 80 });
+const coffeeShortfall = (coffees: number) => coffeeMissPenalty * Math.max(0, dailyCoffeeTarget - coffees);
 
 // Each morning starts at a café, for coffee and breakfast, and each day that takes in lunch or dinner has one planned,
 // from the trip's own places. Missing either costs more than any detour and less than an optional visit is worth.
@@ -95,7 +102,9 @@ function dayRoutine(trip: Trip, travel: TravelEdge[], day: number, places?: Reco
   const meals = mealWindowsToCover(trip, day).map((window) => window.meal);
   if (!morningCafeDay(trip, day)) return { ...noRoutine, meals };
   const start = dayStart(trip, day);
-  const candidates = trip.stops.filter((stop) => stopAllowedOnDay(trip, stop, day) && morningCafe(trip, stop, places?.[stop.id]) && (!stop.fixedTime || minuteAt(trip, day, stop.fixedTime) <= start + cafeReach));
+  // A coffee place kept for spare time only makes up the day's coffees when it is close by; the morning café would take
+  // it from any distance.
+  const candidates = trip.stops.filter((stop) => !stop.spare && stopAllowedOnDay(trip, stop, day) && morningCafe(trip, stop, places?.[stop.id]) && (!stop.fixedTime || minuteAt(trip, day, stop.fixedTime) <= start + cafeReach));
   const early = earlyCafeAllowance(trip, travel, day, candidates);
   const opensInTime = (stop: Stop) => {
     if (stop.fixedTime) return true;
@@ -139,14 +148,14 @@ function planScore(trip: Trip, schedule: Schedule, travel: TravelEdge[], alterna
       score[0] += Math.max(0, stop.duration - (visit.end - visit.start)) * stop.priority;
       const category = capCategory(trip, stop, places?.[stop.id]);
       if (category) counts.set(category, (counts.get(category) ?? 0) + 1);
-      if (stop.optional && !extra(stop)) score[2] -= stop.priority;
+      if (stop.optional && !stop.spare && !extra(stop)) score[2] -= stop.priority;
       const target = timeTarget(trip, stop, day.day, { places });
       score[4] += travelCost(visit.leg) + (target ? target.weight * Math.max(0, target.start - visit.start, visit.start - target.end) : 0) - (extra(stop) ? extraAlternativeBonus(trip, stop, places?.[stop.id]) : 0);
     }
     for (const [category, count] of counts) score[1] += mealGapPerCap * Math.max(0, count - dailyCaps[category]);
     const misses = routineMisses(dayRoutine(trip, travel, day.day, places, boundary), day.visits, boundary?.startMinute ?? dayStart(trip, day.day), cover);
     score[3] += cafeMissPenalty * misses.cafe + mealMissPenalty * misses.meals;
-    score[4] += (day.returnLeg ? travelCost(day.returnLeg) : 0) + earlyCost * misses.early;
+    score[4] += (day.returnLeg ? travelCost(day.returnLeg) : 0) + earlyCost * misses.early + (boundary ? 0 : coffeeShortfall(counts.get("coffee") ?? 0));
   }
   return score;
 }
@@ -745,6 +754,7 @@ function constructionHint(trip: Trip, travel: TravelEdge[], deadline: number, bo
   const maxStops = planningPreferences(trip).maxStopsPerDay;
   const targets = bounds.map((_, day) => trip.stops.map((stop) => timeTarget(trip, stop, day, { places })));
   const categories = trip.stops.map((stop) => capCategory(trip, stop, places?.[stop.id]));
+  const coffees = new Set(trip.stops.filter((_, index) => categories[index] === "coffee").map((stop) => stop.id));
   const foods = new Map(trip.stops.flatMap((stop, index) => { const kind = foodKind(trip, stop, places?.[stop.id]); return kind ? [[stop.id, { index, kind }] as const] : []; }));
   const food = trip.stops.map((stop) => optionalFood(trip, stop, alternatives, places));
   const hours = bounds.map((_, day) => trip.stops.map((stop) => stop.fixedTime ? null : visitHours(trip, day, stop, places?.[stop.id])));
@@ -859,14 +869,16 @@ function constructionHint(trip: Trip, travel: TravelEdge[], deadline: number, bo
       return day.visits.reduce((total, visit) => {
         const target = targets[day.day][trip.stops.findIndex((stop) => stop.id === visit.stopId)];
         return total + travelCost(visit.leg) + (target ? target.weight * Math.max(0, target.start - visit.start, visit.start - target.end) : 0);
-      }, (day.returnLeg ? travelCost(day.returnLeg) : 0) + mealGapPenalty * mealMinutes(day) + cafeMissPenalty * misses.cafe + mealMissPenalty * misses.meals + earlyCost * misses.early);
+      }, (day.returnLeg ? travelCost(day.returnLeg) : 0) + mealGapPenalty * mealMinutes(day) + cafeMissPenalty * misses.cafe + mealMissPenalty * misses.meals + earlyCost * misses.early
+        + (boundary || !coffees.size ? 0 : coffeeShortfall(day.visits.filter((visit) => coffees.has(visit.stopId)).length)));
     };
     const balanced = planningPreferences(trip).goal === "BALANCED";
     const dayCost = (day: number, order: number[]) => { const timed = retime(day, order); return timed ? routeMinutes(timed) : Infinity; };
-    // With `one`, placing any single pending stop succeeds: used for "at least one of these alternatives".
+    // With `one`, placing any single pending stop succeeds: used for "at least one of these alternatives". With `gain`, a
+    // stop goes only where it makes the day cheaper: a coffee place kept for spare time, for a day short of coffees.
     // Required stops go most-constrained first (fewest feasible positions), so easy stops cannot take the only gaps left
     // for hard ones. A stop with no position yet is retried later: sampled edges are sparse, so a neighbour may enable it.
-    const insert = (pending: number[], required: boolean, restrictedDay?: number, one = false): boolean => {
+    const insert = (pending: number[], required: boolean, restrictedDay?: number, one = false, gain = false): boolean => {
       const constrained = required && !one;
       while (pending.length && performance.now() < deadline) {
         let best: { index: number; day: number; order: number[]; score: number; options: number } | undefined;
@@ -893,6 +905,7 @@ function constructionHint(trip: Trip, travel: TravelEdge[], deadline: number, bo
               if (!candidate) continue;
               // An optional meal or snack is only added where it keeps its gap to the day's other food.
               if (!required && foods.has(stop.id) && mealMinutes(candidate) > mealMinutes(current) + 0.01) continue;
+              if (gain && routeMinutes(candidate) > routeMinutes(current) - 0.01) continue;
               const score = (routeMinutes(candidate) - routeMinutes(current)) * 1000 + candidate.visits.at(-1)!.end - bounds[day].start + (capped ? capPenalty * 1000 : 0);
               options++;
               if (!own || score < own.score) own = { index, day, order, score, options: 0 };
@@ -901,7 +914,7 @@ function constructionHint(trip: Trip, travel: TravelEdge[], deadline: number, bo
           if (!own) continue;
           own.options = options;
           if (!best || (constrained ? own.options < best.options || (own.options === best.options && own.score < best.score) : own.score < best.score)) best = own;
-          if (!required) break;
+          if (!required && !gain) break;
         }
         if (!best) return !required;
         orders[best.day] = best.order;
@@ -934,17 +947,18 @@ function constructionHint(trip: Trip, travel: TravelEdge[], deadline: number, bo
     if (!insert(required, true)) continue;
     const placed = () => new Set(orders.flat().map((index) => trip.stops[index].id));
     if (!alternatives.filter((group) => group.required && !group.stopIds.some((id) => placed().has(id))).every((group) => insert(trip.stops.flatMap((stop, index) => group.stopIds.includes(stop.id) ? [index] : []), true, undefined, true))) continue;
-    insert(trip.stops.flatMap((stop, index) => stop.optional && !placed().has(stop.id) ? [index] : []), false);
+    insert(trip.stops.flatMap((stop, index) => stop.optional && !stop.spare && !placed().has(stop.id) ? [index] : []), false);
+    insert(trip.stops.flatMap((stop, index) => stop.spare && !placed().has(stop.id) ? [index] : []), false, undefined, false, true);
     }
     improve();
     if (start) search();
     const days = orders.map((order, day) => retime(day, order));
     if (days.some((day) => !day)) continue;
     const included = new Set(orders.flat());
-    const schedule: Schedule = { days: days as Schedule["days"], omitted: trip.stops.filter((_, index) => !included.has(index)).map((stop) => stop.id), warnings: [], generatedAt: new Date().toISOString() };
+    const schedule: Schedule = { days: days as Schedule["days"], omitted: trip.stops.filter((stop, index) => !included.has(index) && !stop.spare).map((stop) => stop.id), warnings: [], generatedAt: new Date().toISOString() };
     if (validateSchedule(trip, schedule, boundary, places).length) continue;
     // Prefer more optional value, then the lowest travel-and-timing cost.
-    const value = [...included].reduce((total, index) => total + (trip.stops[index].optional && !extra[index] ? trip.stops[index].priority : 0), 0);
+    const value = [...included].reduce((total, index) => total + (trip.stops[index].optional && !trip.stops[index].spare && !extra[index] ? trip.stops[index].priority : 0), 0);
     const cost = schedule.days.reduce((total, day) => total + routeMinutes(day), 0) - [...included].reduce((total, index) => total + bonus[index], 0);
     if (!best || value > best.value || (value === best.value && cost < best.cost - 0.01)) best = { schedule, value, cost };
 
@@ -984,6 +998,13 @@ function constructionHint(trip: Trip, travel: TravelEdge[], deadline: number, bo
             const remaining = orders[day].filter((other) => other !== index);
             const value = others ? cost(day, remaining) : Infinity;
             if (value < costs[day] - bonus[index] - 0.01) { orders[day] = remaining; costs[day] = value; improved = true; }
+          }
+          // Drop a coffee place kept for spare time when the day is cheaper without it.
+          for (const index of [...orders[day]]) {
+            if (!trip.stops[index].spare) continue;
+            const remaining = orders[day].filter((other) => other !== index);
+            const value = cost(day, remaining);
+            if (value < costs[day] - 0.01) { orders[day] = remaining; costs[day] = value; improved = true; }
           }
         }
         if (balanced) continue;
@@ -1032,7 +1053,7 @@ function constructionHint(trip: Trip, travel: TravelEdge[], deadline: number, bo
       const gap = new Map<string, number>();
       for (const edge of edges.values()) gap.set(`${edge.from}|${edge.to}`, Math.min(gap.get(`${edge.from}|${edge.to}`) ?? Infinity, edge.minutes));
       const near = (from: number, to: number) => Math.min(gap.get(`${trip.stops[from].id}|${trip.stops[to].id}`) ?? Infinity, gap.get(`${trip.stops[to].id}|${trip.stops[from].id}`) ?? Infinity);
-      const optionalValue = () => orders.flat().reduce((total, index) => total + (trip.stops[index].optional && !extra[index] ? trip.stops[index].priority : 0), 0);
+      const optionalValue = () => orders.flat().reduce((total, index) => total + (trip.stops[index].optional && !trip.stops[index].spare && !extra[index] ? trip.stops[index].priority : 0), 0);
       const total = () => orders.reduce((sum, order, day) => sum + dayCost(day, order), 0) - orders.flat().reduce((sum, index) => sum + bonus[index], 0);
       const groupsKept = () => bonusGroups.every((group) => orders.flat().some((index) => group.stopIds.includes(trip.stops[index].id)));
       let seed = 2_147_483_647 % (trip.stops.length * 7919 + 1) || 1;
@@ -1050,7 +1071,8 @@ function constructionHint(trip: Trip, travel: TravelEdge[], deadline: number, bo
         const required = removed.filter((index) => !trip.stops[index].optional && !extra[index]);
         const restored = insert(required, true, day) && bonusGroups.filter((group) => !orders.flat().some((index) => group.stopIds.includes(trip.stops[index].id))).every((group) => insert(removed.filter((index) => group.stopIds.includes(trip.stops[index].id)), true, day, true));
         if (restored && groupsKept()) {
-          insert(removed.filter((index) => !orders.flat().includes(index)).sort(() => random() - 0.5), false, day);
+          insert(removed.filter((index) => !trip.stops[index].spare && !orders.flat().includes(index)).sort(() => random() - 0.5), false, day);
+          insert(removed.filter((index) => trip.stops[index].spare && !orders.flat().includes(index)), false, day, false, true);
           improve();
           const [nextValue, next] = [optionalValue(), total()];
           if (groupsKept() && orders.every((order, day) => Number.isFinite(dayCost(day, order))) && (nextValue > value || (nextValue === value && next < current - 0.01))) { [value, current] = [nextValue, next]; stale = -1; continue; }
@@ -1104,17 +1126,32 @@ export async function solveTripByDays(input: Trip, travel: TravelEdge[], seconds
   const category = (stop: Trip["stops"][number]) => capCategory(trip, stop, options.places?.[stop.id]);
   const alternativeKey = (stop: Trip["stops"][number]) => alternatives.find((group) => group.stopIds.includes(stop.id))?.key ?? stop.id;
   // Required visits are placed first; optional ones only go to days with estimated room and are otherwise left out.
-  const free = trip.stops.filter((stop) => !day.has(stop.id)).sort((left, right) => Number(left.optional) - Number(right.optional) || right.duration - left.duration);
+  // Coffee places kept for spare time come last, for days still short of coffees.
+  const tier = (stop: Trip["stops"][number]) => Number(stop.optional) + Number(Boolean(stop.spare));
+  const free = trip.stops.filter((stop) => !day.has(stop.id)).sort((left, right) => tier(left) - tier(right) || right.duration - left.duration);
   const dropped: string[] = [];
   const place = (stop: Trip["stops"][number], excluded: number[] = []) => {
-    const candidates = Array.from({ length: trip.days }, (_, index) => index).filter((index) => eligible(stop, index) && !excluded.includes(index));
+    let candidates = Array.from({ length: trip.days }, (_, index) => index).filter((index) => eligible(stop, index) && !excluded.includes(index));
+    const peersOn = (index: number) => trip.stops.filter((other) => other.id !== stop.id && day.get(other.id) === index);
+    const nearOn = (index: number) => Math.min(fastest("hotel", stop.id, index), ...peersOn(index).map((peer) => Math.min(fastest(peer.id, stop.id, index), fastest(stop.id, peer.id, index))));
+    const kind = category(stop);
+    // Alternatives count once.
+    const sameOn = (index: number) => kind ? new Set(peersOn(index).filter((peer) => category(peer) === kind).map(alternativeKey)).size : 0;
+    // A coffee goes to a day short of its coffees unless that is more than 20 minutes farther; a coffee place kept for
+    // spare time goes only to such a day, and that day's own plan keeps it only when it is close enough.
+    if (kind === "coffee") {
+      const short = candidates.filter((index) => sameOn(index) < dailyCoffeeTarget);
+      const nearest = Math.min(...candidates.map(nearOn));
+      const close = short.filter((index) => nearOn(index) <= nearest + 20);
+      if (stop.spare) candidates = short;
+      else if (close.length) candidates = close;
+    }
     const score = (index: number) => {
-      const peers = trip.stops.filter((other) => other.id !== stop.id && day.get(other.id) === index);
-      const near = Math.min(fastest("hotel", stop.id, index), ...peers.map((peer) => Math.min(fastest(peer.id, stop.id, index), fastest(stop.id, peer.id, index))));
-      // Meals and coffees spread across days: a day already at its cap (alternatives count once) takes another only when
-      // no other day can, since each day is then solved alone and cannot move it; below the cap, fewer is better.
-      const kind = category(stop);
-      const same = kind ? new Set(peers.filter((peer) => category(peer) === kind).map(alternativeKey)).size : 0;
+      const peers = peersOn(index);
+      const near = nearOn(index);
+      // Meals spread across days: a day already at its cap (alternatives count once) takes another only when no other
+      // day can, since each day is then solved alone and cannot move it; below the cap, fewer is better. Coffees too.
+      const same = sameOn(index);
       const capCost = kind ? (same >= dailyCaps[kind] ? 100_000 : 30 * same) : 0;
       // A preferred time the day's window cannot meet at all, such as lunch on an afternoon arrival day. Original
       // itinerary times only break ties, so they don't count.
@@ -1138,12 +1175,12 @@ export async function solveTripByDays(input: Trip, travel: TravelEdge[], seconds
     return Array.from({ length: trip.days }, (_, index) => index).filter((index) => eligible(stop, index) && (!kind || new Set(trip.stops.filter((other) => other.id !== stop.id && day.get(other.id) === index && category(other) === kind).map(alternativeKey)).size < dailyCaps[kind])).length;
   };
   for (const queue = [...free]; queue.length;) {
-    const rank = (stop: Trip["stops"][number]) => [Number(stop.optional), roomyDays(stop), -stop.duration];
+    const rank = (stop: Trip["stops"][number]) => [tier(stop), roomyDays(stop), -stop.duration];
     const before = (left: number[], right: number[]) => left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
     const next = queue.reduce((best, stop) => before(rank(stop), rank(best)) < 0 ? stop : best);
     queue.splice(queue.indexOf(next), 1);
     if (place(next)) continue;
-    if (next.optional) dropped.push(next.id);
+    if (next.optional && !next.spare) dropped.push(next.id);
     else if (isRequiredStop(next, alternatives)) throw new PlanningError(`${next.name} has no eligible day.`, "conflict", true, "hard-input-conflict");
   }
   const movable = new Set(free.map((stop) => stop.id));
@@ -1173,7 +1210,7 @@ export async function solveTripByDays(input: Trip, travel: TravelEdge[], seconds
     // Leaving out the day's flexible optional visits comes before moving required ones.
     const optional = trip.stops.filter((stop) => movable.has(stop.id) && stop.optional && day.get(stop.id) === index);
     if (optional.length && remaining() > 0.5) {
-      optional.forEach((stop) => { day.delete(stop.id); dropped.push(stop.id); });
+      optional.forEach((stop) => { day.delete(stop.id); if (!stop.spare) dropped.push(stop.id); });
       try { results.set(index, await solveDay(index)); continue; } catch (error) { if (!(error instanceof PlanningError)) throw error; }
     }
     const candidates = trip.stops.filter((stop) => movable.has(stop.id) && day.get(stop.id) === index).sort((left, right) => left.duration - right.duration);
@@ -1265,6 +1302,7 @@ export async function solveTrip(input: Trip, sampled: TravelEdge[], seconds = 5,
   const deviations: { day: number; index: number; column: number; target: { start: number; end: number } }[] = [];
   const hourPicks: { day: number; index: number; columns: number[]; intervals: [number, number][] }[] = [];
   const capRows: { day: number; columns: number[]; excess: number; limit: number }[] = [];
+  const coffeeRows: { columns: number[]; short: number }[] = [];
   const mealShortfalls: [number, number][] = [];
   const mealRows: { day: number; first: number; second: number; shortfall: number; firstBefore: number; required: number }[] = [];
   const routineCosts: [number, number][] = [];
@@ -1306,8 +1344,9 @@ export async function solveTrip(input: Trip, sampled: TravelEdge[], seconds = 5,
         const hours = stop.fixedTime ? null : visitHours(trip, day, stop, places?.[stop.id]);
         const allowed = stopAllowedOnDay(trip, stop, day) && hours?.length !== 0;
         const extra = !stop.fixedTime && alternatives.some((group) => group.required && group.stopIds.includes(stop.id));
-        const assigned = addVariable(0, allowed ? 1 : 0, extra ? -extraAlternativeBonus(trip, stop, places?.[stop.id]) : !coupled && stop.optional ? -100_000 * stop.priority : 0, true);
-        if (stop.optional && !extra) optionalUtility.push([assigned, -stop.priority]);
+        // A coffee place kept for spare time is worth nothing of its own: only the day's coffee shortfall pays for it.
+        const assigned = addVariable(0, allowed ? 1 : 0, extra ? -extraAlternativeBonus(trip, stop, places?.[stop.id]) : !coupled && stop.optional && !stop.spare ? -100_000 * stop.priority : 0, true);
+        if (stop.optional && !stop.spare && !extra) optionalUtility.push([assigned, -stop.priority]);
         dayAssignments.push(assigned);
         assignments.set(stop.id, [...(assignments.get(stop.id) ?? []), assigned]);
         const choices = stop.fixedTime ? [stop.duration] : stop.durationOptions ?? [stop.duration];
@@ -1365,6 +1404,13 @@ export async function solveTrip(input: Trip, sampled: TravelEdge[], seconds = 5,
         capExcess.push([excess, 1]);
         capRows.push({ day, columns, excess, limit: dailyCaps[category] });
         addRow([...columns.map((column): [number, number] => [column, 1]), [excess, -1]], -infinity, dailyCaps[category]);
+      }
+      // Each coffee the day falls short of its target costs `coffeeMissPenalty`, weighed with travel.
+      const coffeeColumns = capped.get("coffee") ?? [];
+      if (!boundary && coffeeColumns.length) {
+        const short = addVariable(0, dailyCoffeeTarget, coffeeMissPenalty);
+        coffeeRows.push({ columns: coffeeColumns, short });
+        addRow([...coffeeColumns.map((column): [number, number] => [column, 1]), [short, 1]], dailyCoffeeTarget, infinity);
       }
       // Food apart: whichever of two meals (or a meal and a snack) comes first, the second starts the gap after the
       // first ends, less the shortfall. Both rows fall away unless both are on this day.
@@ -1543,6 +1589,7 @@ export async function solveTrip(input: Trip, sampled: TravelEdge[], seconds = 5,
         if (pick >= 0) candidate[columns[pick]] = 1;
       }
       for (const { columns, excess, limit } of capRows) candidate[excess] = Math.max(0, columns.reduce((total, column) => total + candidate[column], 0) - limit);
+      for (const { columns, short } of coffeeRows) candidate[short] = Math.max(0, dailyCoffeeTarget - columns.reduce((total, column) => total + candidate[column], 0));
       for (const { day, miss, picks, earliness, allowance } of cafeRows) {
         const start = boundary?.startMinute ?? dayStart(trip, day);
         const first = schedule.days.find((entry) => entry.day === day)?.visits[0];
@@ -1675,7 +1722,7 @@ export async function solveTrip(input: Trip, sampled: TravelEdge[], seconds = 5,
       }
       schedule.days.push(dayPlan);
     }
-    schedule.omitted = trip.stops.filter((stop) => !visited.has(stop.id)).map((stop) => stop.id);
+    schedule.omitted = trip.stops.filter((stop) => !visited.has(stop.id) && !stop.spare).map((stop) => stop.id);
     // The solver stops at its time limit; local search from its answer removes leftover back-and-forth.
     // Bounded by its own stall limit, so small trips finish long before this deadline.
     const polished = constructionHint(trip, travel, performance.now() + 1500, boundary, places, alternatives, schedule, options.together);

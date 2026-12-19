@@ -150,7 +150,7 @@ describe("schedule optimizer", () => {
     const moved = await solveTrip({ ...trip, stops: trip.stops.map((stop) => stop.id === taco.id ? { ...stop, day: null } : stop) }, routes(trip, 40), 2, { places });
     expect(moved.days[1].visits.map((visit) => visit.stopId)).toEqual([taco.id]);
   });
-  it("keeps both sight alternatives when they fit, but only one of two cafés, and one when time is tight", async () => {
+  it("keeps both sight alternatives when they fit, both cafés of a day short of coffees, and one when time is tight", async () => {
     const view = "Viewpoint: Kerry Park or Gas Works Park.";
     const sights = [{ ...newStop("Kerry Park"), source: view, kind: "sight" as const }, { ...newStop("Gas Works Park"), source: view, kind: "sight" as const }];
     const viewpoints = { ...fixture(), days: 1, dailyStart: "09:00", dailyEnd: "18:00", stops: sights };
@@ -162,11 +162,15 @@ describe("schedule optimizer", () => {
     const fiveWays = { ...newStop("Five Ways"), source: note };
     const rumBaba = { ...newStop("Rum Baba"), source: note };
     const trip = { ...fixture(), days: 1, dailyStart: "09:00", dailyEnd: "18:00", stops: [fiveWays, rumBaba] };
-    // "Five Ways or Rum Baba" is one coffee, even with time for both.
-    const oneCoffee = await solveTrip(trip, routes(trip, 5), 2);
-    expect(validateSchedule(trip, oneCoffee)).toEqual([]);
-    expect(oneCoffee.omitted).toHaveLength(1);
-    expect(oneCoffee.warnings.join(" ")).toMatch(/listed as alternatives\./);
+    // "Five Ways or Rum Baba" is one coffee, but with time for both and no other café, both make up the day's two.
+    const bothCoffees = await solveTrip(trip, routes(trip, 5), 2);
+    expect(validateSchedule(trip, bothCoffees)).toEqual([]);
+    expect(bothCoffees.omitted).toEqual([]);
+    // Not when the second is more than 20 minutes away.
+    const far = await solveTrip(trip, routes(trip, 5).map((edge) => edge.from === "hotel" || edge.to === "hotel" ? edge : { ...edge, minutes: 25 }), 2);
+    expect(validateSchedule(trip, far)).toEqual([]);
+    expect(far.omitted).toHaveLength(1);
+    expect(far.warnings.join(" ")).toMatch(/listed as alternatives\./);
 
     const tight = { ...trip, dailyEnd: "10:20" };
     const one = await solveTrip(tight, routes(tight), 2);
@@ -188,8 +192,8 @@ describe("schedule optimizer", () => {
     const coupledSchedule = await solveTrip(coupled, routes(coupled), 3, { onStage: (stage) => coupledStages.push(stage) });
     expect(validateSchedule(coupled, coupledSchedule)).toEqual([]);
     expect(coupledSchedule.days[0].visits).toHaveLength(2);
-    // The coffees are cafés that can start the day, so the morning café gets its own stage.
-    expect(coupledStages.filter((stage) => stage.stage === "optimization").map((stage) => stage.objective)).toEqual(["duration", "balance", "routine", "travel"]);
+    // The coffees are cafés that can start the day, so the morning café gets its own stage. Coffee has no cap to balance.
+    expect(coupledStages.filter((stage) => stage.stage === "optimization").map((stage) => stage.objective)).toEqual(["duration", "routine", "travel"]);
   });
   it("keeps meals two hours apart, dropping an optional meal before squeezing it in", async () => {
     const gaps = (trip: Trip, schedule: Awaited<ReturnType<typeof solveTrip>>) => {
@@ -909,6 +913,54 @@ describe("schedule optimizer", () => {
   });
 });
 
+describe("two coffees a day", () => {
+  const cafe = (name: string) => ({ ...newStop(name), kind: "coffee" as const, duration: 30 });
+  const sight = (name: string) => ({ ...newStop(name), kind: "sight" as const, duration: 60 });
+
+  it("plans every coffee on a day, with no daily cap", async () => {
+    const trip: Trip = { ...fixture(), days: 1, dailyStart: "09:00", dailyEnd: "18:00", stops: [cafe("Toki"), cafe("Back to Black"), cafe("Lot Sixty One")] };
+    const schedule = await solveTrip(trip, routes(trip, 5), 2);
+    expect(validateSchedule(trip, schedule)).toEqual([]);
+    expect(schedule.days[0].visits).toHaveLength(3);
+    expect(schedule.warnings.join(" ")).not.toContain("coffee stops");
+  });
+
+  it("makes up a day's coffees with a nearby coffee place kept for spare time, never a far one, and never leaves it out", async () => {
+    // On the map, as the planner only ever gets spare coffee places that are.
+    const spare = { ...cafe("BarkBoy"), placeId: "g-barkboy", optional: true, spare: true as const };
+    const [museum, palace] = [sight("Museum"), sight("Palace")];
+    const plain: Trip = { ...fixture(), days: 1, dailyStart: "09:00", dailyEnd: "18:00", stops: [museum, palace, spare] };
+    const coupled: Trip = { ...plain, stops: [{ ...museum, durationOptions: [60, 54, 48] }, palace, spare] };
+    const far = (trip: Trip) => routes(trip, 5).map((edge) => edge.from === spare.id || edge.to === spare.id ? { ...edge, minutes: 30, meters: 2400 } : edge);
+    for (const trip of [plain, coupled]) for (const solve of [solveTrip, solveTripByDays]) {
+      const near = await solve(trip, routes(trip, 5), 3);
+      expect(validateSchedule(trip, near)).toEqual([]);
+      expect(near.days[0].visits.map((visit) => visit.stopId)).toContain(spare.id);
+      expect(near.omitted).toEqual([]);
+      // Even a day with no café at all doesn't send for one 30 minutes away.
+      const away = await solve(trip, far(trip), 3);
+      expect(validateSchedule(trip, away)).toEqual([]);
+      expect(away.days[0].visits.map((visit) => visit.stopId)).not.toContain(spare.id);
+      expect(away.omitted).toEqual([]);
+    }
+  });
+
+  it("spreads coffees across days short of two, even where no morning starts at a café", async () => {
+    const cafes = ["Toki", "Back to Black", "Lot Sixty One"].map(cafe);
+    const sights = Array.from({ length: 4 }, (_, index) => sight(`Sight ${index}`));
+    // Days start at 11:30, so no morning café pulls one to each day.
+    const trip: Trip = { ...fixture(), days: 2, dailyStart: "11:30", dailyEnd: "18:00", stops: [...sights, ...cafes] };
+    // The cafés are next to each other, so by travel alone all three would share a day.
+    const isCafe = (id: string) => cafes.some((entry) => entry.id === id);
+    const travel = routes(trip).map((edge) => ({ ...edge, minutes: isCafe(edge.from) && isCafe(edge.to) ? 2 : 15 }));
+    for (const solve of [solveTrip, solveTripByDays]) {
+      const schedule = await solve(trip, travel, 3);
+      expect(validateSchedule(trip, schedule)).toEqual([]);
+      expect(schedule.days.map((day) => day.visits.filter((visit) => isCafe(visit.stopId)).length).sort()).toEqual([1, 2]);
+    }
+  });
+});
+
 describe("day by day planning", () => {
   it("spreads coffees across days instead of filling the roomiest day past its cap", async () => {
     const [alpha, beta, gamma] = ["Alpha", "Beta", "Gamma"].map((name) => ({ ...newStop(`${name} Coffee`), duration: 45 }));
@@ -921,7 +973,7 @@ describe("day by day planning", () => {
 });
 
 describe("squeezing in a place left out", () => {
-  it("names the gap that fits it with the least extra travel, and says when it breaks a cap", () => {
+  it("names the gap that fits it with the least extra travel, and says when it breaks a cap, which coffee has none", () => {
     const [alpha, beta, museum, gamma] = [{ ...newStop("Alpha Coffee"), day: 0 }, { ...newStop("Beta Coffee"), day: 0 }, { ...newStop("Museum"), day: 0, duration: 60 }, { ...newStop("Gamma Coffee"), optional: true }];
     const trip: Trip = { ...fixture(), days: 1, dailyStart: "09:00", dailyEnd: "18:00", returnToHotel: true, stops: [alpha, beta, museum, gamma] };
     const at = (time: string) => minuteAt(trip, 0, time);
@@ -933,8 +985,14 @@ describe("squeezing in a place left out", () => {
     ], returnLeg: leg(beta.id, "hotel") }] };
     // Before Alpha it would make Alpha late, and Museum to Beta leaves 10 min; after Alpha and after Beta both add 10 min.
     const [fit] = squeezeIns(trip, schedule, routes(trip));
-    expect(fit).toMatchObject({ stopId: gamma.id, day: 0, after: alpha.id, start: at("10:05"), end: at("10:50"), extraMinutes: 10, overCap: { category: "coffee", count: 3 } });
-    expect(squeezeInNote(trip, fit)).toBe("Day 1 (Mon 12 Oct) after Alpha Coffee, about 10:05–10:50, adding about 10 min of travel; it would be the 3rd coffee that day");
+    expect(fit).toMatchObject({ stopId: gamma.id, day: 0, after: alpha.id, start: at("10:05"), end: at("10:50"), extraMinutes: 10 });
+    expect(fit.overCap).toBeUndefined();
+    expect(squeezeInNote(trip, fit)).toBe("Day 1 (Mon 12 Oct) after Alpha Coffee, about 10:05–10:50, adding about 10 min of travel");
+    // A second breakfast goes over its cap of one.
+    const breakfasts = { ...trip, stops: trip.stops.map((stop) => stop.id === alpha.id || stop.id === gamma.id ? { ...stop, name: stop.name.replace("Coffee", "Bakery"), kind: "meal" as const, slot: "breakfast" as const } : stop) };
+    const [second] = squeezeIns(breakfasts, schedule, routes(breakfasts));
+    expect(second).toMatchObject({ stopId: gamma.id, overCap: { category: "breakfast", count: 2 } });
+    expect(squeezeInNote(breakfasts, second)).toMatch(/; it would be the 2nd breakfast that day$/);
     // With no gap long enough anywhere, nothing is suggested.
     const full = { ...schedule, days: [{ ...schedule.days[0], visits: schedule.days[0].visits.map((visit, index) => index === 1 ? { ...visit, start: at("10:05"), end: at("13:00") } : visit) }] };
     expect(squeezeIns({ ...trip, dailyEnd: "14:30" }, full, routes(trip))).toEqual([]);

@@ -802,7 +802,7 @@ export function savedPlanRefreshErrors(trip: Trip, plan: SavedPlan): string[] {
   const alternatives = alternativeGroups(trip);
   for (const group of alternatives) if (group.required && !group.stopIds.some((id) => included.has(id))) errors.push("The saved itinerary drops every option in a group of alternatives. Replan explicitly.");
   for (const stop of trip.stops) {
-    if (!included.has(stop.id) && (isRequiredStop(stop, alternatives) || !omitted.has(stop.id))) errors.push(`${stop.name}: the saved itinerary must explain this visit. Replan explicitly to include it.`);
+    if (!included.has(stop.id) && !stop.spare && (isRequiredStop(stop, alternatives) || !omitted.has(stop.id))) errors.push(`${stop.name}: the saved itinerary must explain this visit. Replan explicitly to include it.`);
   }
   for (const day of plan.days) {
     if (day.stopIds.length > planningPreferences(trip).maxStopsPerDay) errors.push(`Day ${day.day + 1}: the saved order exceeds the daily visit limit.`);
@@ -1038,7 +1038,8 @@ export async function planWithGoogle(input: Trip, options: { onStage?: (stage: P
   input = withTransferRoutes(input, transfers.legs);
   useOrTools = !coupled && Boolean(process.env.TRAVELLER_ROUTING_PYTHON) && !usesVisitTiming(input, { places });
   joint = useOrTools || coupled;
-  const grouped = !joint && input.stops.length > jointPlanningLimit;
+  // Coffee places kept for spare time, there only to make up a day's coffees, don't make a city too big to plan jointly.
+  const grouped = !joint && input.stops.filter((stop) => !stop.spare).length > jointPlanningLimit;
   let trip: Trip;
   try { trip = grouped ? await measure("grouping", input, [], () => assignDays(input, Object.fromEntries(Object.entries(places).map(([id, place]) => [id, place.location])), places)) : input; }
   catch (error) { if (error instanceof PlanningError) throw new HttpError(422, error.message); throw error; }
@@ -1280,7 +1281,7 @@ export async function planWithGoogle(input: Trip, options: { onStage?: (stage: P
       continue;
     }
     if (!validateSchedule(trip, schedule, undefined, places).length) {
-      schedule.omitted.push(...input.stops.filter((stop) => !trip.stops.some((retained) => retained.id === stop.id)).map((stop) => stop.id));
+      schedule.omitted.push(...input.stops.filter((stop) => !stop.spare && !trip.stops.some((retained) => retained.id === stop.id)).map((stop) => stop.id));
       const errors = validateSchedule(input, schedule, undefined, places);
       if (errors.length) throw new HttpError(422, errors.join(" "));
       const fits = squeezeIns(input, schedule, samples ? samples.select() : edges, places);
