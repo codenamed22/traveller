@@ -2,7 +2,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import { describe, expect, it } from "vitest";
 import { newDayProgress } from "./day-recovery";
 import { formatMinute, minuteAt, newStop, newTrip, persistedPlan, type DayPlan, type Place, type Schedule, type TravelEdge, type Trip } from "./trip";
-import { coffeeDetour, dayCoffees, dayExtras, dayMeals, daySummary, directionsUrl, durationLabel, extraFit, extraFitLabel, leaveBy, markDone, markPending, markSkipped, mealSearch, mealSoon, minuteNow, nextVisit, placeDirections, rankedCoffees, rankedExtras, rankedShortPlans, shortPlanFit, shortPlans, startingDay, tripModeDays, visitStatus, walkDirections, type DayExtra } from "./trip-mode";
+import { cityCoffees, coffeeDetour, dayCoffees, dayExtras, dayMeals, daySummary, directionsUrl, durationLabel, extraFit, extraFitLabel, leaveBy, markDone, markPending, markSkipped, mealSearch, mealSoon, minuteNow, nextVisit, placeDirections, rankedCoffees, rankedExtras, rankedShortPlans, shortPlanFit, shortPlans, startingDay, tripModeDays, visitStatus, walkDirections, type DayExtra } from "./trip-mode";
 
 const place = (id: string, name: string): Place => ({ id, name, address: `${name} street`, location: { lat: 52.37, lng: 4.89 } });
 const leg = (from: string, to: string, minutes: number, mode: TravelEdge["mode"] = "WALK"): TravelEdge => ({ day: 0, from, to, mode, minutes, meters: 900 });
@@ -278,6 +278,8 @@ describe("grab a coffee", () => {
     const [today] = tripModeDays([amsterdam], plans, undefined, christmasEve);
     // Sango Coffee is still to come today; the park isn't coffee, and one café has no place on the map.
     expect(dayCoffees(today).map((place) => [place.name, place.addable])).toEqual([["Bocca", true], ["Lot Sixty One", false], ["Back to Black", true]]);
+    // The iPhone app gets it anyway, and leaves it out while it's still to come.
+    expect(cityCoffees(today).map((place) => [place.name, place.addable])).toEqual([["Sango Coffee", false], ["Bocca", true], ["Lot Sixty One", false], ["Back to Black", true]]);
     // Done today, it can be had again, but only with directions.
     const progress = markDone(today, coffee.id, minuteNow(today, christmasEve));
     const [after] = tripModeDays([amsterdam], plans, { [amsterdam.id]: { [today.date]: progress } }, christmasEve);

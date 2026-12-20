@@ -295,19 +295,31 @@ export function rankedExtras(entry: TripModeDay, extras: DayExtra[], nowMinute: 
 export type CoffeePlace = DayExtra & { addable: boolean };
 
 export function dayCoffees(entry: TripModeDay): CoffeePlace[] {
-  const today = new Set(entry.progress ? dayMembers(entry.stopIds, entry.progress) : entry.stopIds);
-  for (const visit of entry.plan.visits) today.add(visit.stopId);
+  const today = todayPlaces(entry);
+  return cityCoffees(entry).filter((coffee) => !(today.has(coffee.stopId) && visitStatus(entry.progress, coffee.stopId) === "pending"));
+}
+
+// Every coffee place in the city with a place on the map, today's too, whatever has been done; the iPhone app drops
+// those still to come itself, as Done is tapped there.
+export function cityCoffees(entry: TripModeDay): CoffeePlace[] {
+  const today = todayPlaces(entry);
   return entry.cityTrip.stops.flatMap((stop): CoffeePlace[] => {
     const place = entry.places[stop.id];
     const location = place?.location ?? stop.location;
     const placeId = place?.id || stop.placeId;
     if (!placeId || !location || visitTiming(entry.cityTrip, stop, place).kind !== "coffee") return [];
-    if (today.has(stop.id) && visitStatus(entry.progress, stop.id) === "pending") return [];
     let open: [number, number][] | null = null;
     try { open = openingIntervals(entry.cityTrip, entry.day, place); } catch { open = null; }
     const addable = !stop.fixedTime && !today.has(stop.id) && (stop.day === null || stop.day === entry.day);
     return [{ stopId: stop.id, placeId, name: stop.name, location, duration: stop.duration, ...(stop.note ? { note: stop.note } : {}), open, addable }];
   });
+}
+
+// The day's places: its plan, and any added to it.
+function todayPlaces(entry: TripModeDay) {
+  const today = new Set(entry.progress ? dayMembers(entry.stopIds, entry.progress) : entry.stopIds);
+  for (const visit of entry.plan.visits) today.add(visit.stopId);
+  return today;
 }
 
 // About how much longer going by `place` makes the way to the next visit (or back at the end of the day), in minutes.

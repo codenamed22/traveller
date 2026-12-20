@@ -6,7 +6,7 @@ import { asJourney, journeySchema, type Journey, type StoredTrip } from "./journ
 import type { Ticket } from "./tickets";
 import { transferAt, transferLeaveAt, transferLineText } from "./transfers";
 import { aboutLines, dayEnd, endpointKey, formatMinute, instantForMinute, isMustSee, tripDate, type Place, type RouteLeg, type SavedPlan, type Transfer, type Trip } from "./trip";
-import { dayExtras, dayLabel, dayMeals, daySummary, directionsUrl, durationLabel, leaveBy, startingDay, tripModeDays, visitStatus, type TripModeDay, type VisitStatus } from "./trip-mode";
+import { cityCoffees, dayExtras, dayLabel, dayMeals, daySummary, directionsUrl, durationLabel, leaveBy, shortPlans, startingDay, tripModeDays, visitStatus, type TripModeDay, type VisitStatus } from "./trip-mode";
 import { tripRecap, type RecapTravel } from "./recap";
 import { legEnd, transitApp, uberUrl, type TransitApp, type TransportCard, type TransportEntry } from "./transport";
 import { transportStatus, type TransportStatus } from "./transport-status";
@@ -33,7 +33,10 @@ import { rainWarningFor, type DayWeather, type Forecast } from "./weather";
 // each until it would end (mealSoon), with places to eat asked of the site (`/api/places/nearby`, as mealSearch asks).
 // `extras` are the places for spare time on a day still to come (dayExtras), with `open` in the day's minutes, and
 // `dayEnd` the minute its sightseeing ends, so the app can say how one fits from now (extraFit) without a connection;
-// adding one goes through the page (`travellerNative.adjustToday` with the place).
+// adding one goes through the page (`travellerNative.adjustToday` with the place). `shortPlans` group nearby extras into
+// short plans to do in order (shortPlans), by their `stopIds`, with the walks between them, the minutes it all takes and
+// when today it can be done. `coffees` are the city's coffee places on those days (cityCoffees), today's too, for a
+// quick coffee: the app leaves out one still to come, and offers to go to one next only when it's `addable`.
 type LatLng = { lat: number; lng: number };
 export type NativeLeg = {
   mode: RouteLeg["mode"]; minutes: number; label: string; detail: string; polyline?: string; from?: LatLng; to?: LatLng;
@@ -59,9 +62,11 @@ export type NativeDay = {
   summary: { stops: number; travel: string; leaveLabel?: string; backLabel?: string }; visits: NativeVisit[]; returnLeg?: NativeLeg;
   arrival?: Line; departure?: Line; doneElsewhere: Line[]; omitted: string[]; weather?: DayWeather; note?: string; travel?: RecapTravel;
   returnRide?: NativeRide; transportDay?: { rides: number; planned: number; spent: number; spentUncapped: number; fares: number };
-  meals?: NativeMeal[]; extras?: NativeExtra[]; dayEnd?: number;
+  meals?: NativeMeal[]; extras?: NativeExtra[]; dayEnd?: number; shortPlans?: NativeShortPlan[]; coffees?: NativeCoffee[];
 };
 export type NativeExtra = { stopId: string; placeId: string; name: string; location: LatLng; duration: number; note?: string; open?: [number, number][] };
+export type NativeShortPlan = { id: string; name: string; stopIds: string[]; walks: number[]; total: number; window?: [number, number] };
+export type NativeCoffee = NativeExtra & { addable: boolean };
 // `near` names where the plan has you then, at `location`.
 export type NativeMeal = { meal: RoutineMeal; title: string; start: number; end: number; near: string; location?: LatLng };
 export type NativeTripMode = {
@@ -127,7 +132,11 @@ function nativeDay(entry: TripModeDay, journey: Journey, forecast?: Forecast, tr
     return found ? { ride: { cost: found.cost, counted: found.counted, price: found.price, key: found.key } } : {};
   };
   const returnRide = ride((candidate) => Boolean(candidate.back)).ride;
-  const extras = entry.isToday || !entry.started ? dayExtras(entry, journey.plans, journey.execution).map(({ open, ...extra }): NativeExtra => ({ ...extra, ...(open ? { open } : {}) })) : [];
+  const upcoming = entry.isToday || !entry.started;
+  const dayExtraPlaces = upcoming ? dayExtras(entry, journey.plans, journey.execution) : [];
+  const extras = dayExtraPlaces.map(({ open, ...extra }): NativeExtra => ({ ...extra, ...(open ? { open } : {}) }));
+  const outings = shortPlans(entry, dayExtraPlaces).map((plan): NativeShortPlan => ({ id: plan.id, name: plan.name, stopIds: plan.stops.map((stop) => stop.stopId), walks: plan.walks, total: plan.total, ...(plan.window ? { window: plan.window } : {}) }));
+  const coffees = upcoming ? cityCoffees(entry).map(({ open, ...coffee }): NativeCoffee => ({ ...coffee, ...(open ? { open } : {}) })) : [];
   let end: number | undefined;
   try { end = dayEnd(entry.cityTrip, entry.day); } catch { end = undefined; }
   const gaps = meals ? dayMeals(entry).map((gap): NativeMeal => ({ meal: gap.meal, title: mealTitles[gap.meal], start: gap.start, end: gap.end, near: gap.nearName, ...(gap.location ? { location: gap.location } : {}) })) : [];
@@ -182,6 +191,7 @@ function nativeDay(entry: TripModeDay, journey: Journey, forecast?: Forecast, tr
     ...(returnRide ? { returnRide } : {}),
     ...(transportDay ? { transportDay: { rides: transportDay.count, planned: transportDay.planned, spent: transportDay.spent, spentUncapped: transportDay.spentUncapped, fares: transportDay.fares } } : {}),
     ...(gaps.length ? { meals: gaps } : {}), ...(extras.length ? { extras } : {}), ...(end !== undefined ? { dayEnd: end } : {}),
+    ...(outings.length ? { shortPlans: outings } : {}), ...(coffees.length ? { coffees } : {}),
   };
 }
 

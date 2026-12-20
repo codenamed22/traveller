@@ -154,6 +154,26 @@ describe("native trip mode snapshot", () => {
     expect(nativeTripMode(kept, Temporal.Instant.from("2026-12-25T09:00:00Z"), { canTrack: true, photos: false }).days[0].extras).toBeUndefined();
   });
 
+  it("carries short plans of nearby extras and the city's coffee places on days still to come", () => {
+    const { journey, amsterdam, coffee } = fixture();
+    const spare = (name: string, lat: number, lng: number, extra: Partial<Trip["stops"][number]> = {}) => ({ ...newStop(name), placeId: `g-${name.toLowerCase()}`, location: { lat, lng }, optional: true, spare: true as const, duration: 30, ...extra });
+    // A park and a square about a kilometre apart, a café far off, and one kept for tomorrow.
+    const park = spare("Vondelpark", 52.358, 4.868), square = spare("Museumplein", 52.3575, 4.8815);
+    const bocca = spare("Bocca", 52.39, 4.95, { kind: "coffee" });
+    const lot = { ...newStop("Lot Sixty One"), placeId: "g-lot", location: { lat: 52.366, lng: 4.873 }, kind: "coffee" as const, day: 1, duration: 20 };
+    const city = { ...amsterdam, stops: [...amsterdam.stops, park, square, bocca, lot] };
+    const kept = { ...journey, cities: [city] };
+    const [today, tomorrow] = nativeTripMode(kept, christmasEve, { canTrack: true, photos: false }).days;
+    expect(today.shortPlans).toEqual([{ id: `${square.id}:${park.id}`, name: "Around Museumplein", stopIds: [square.id, park.id], walks: [14], total: 74 }]);
+    // Sango Coffee is on today's plan, so it can't be added; the app leaves it out until it's done.
+    expect(today.coffees?.map((place) => [place.name, place.addable])).toEqual([["Sango Coffee", false], ["Bocca", true], ["Lot Sixty One", false]]);
+    expect(today.coffees?.[0]).toMatchObject({ stopId: coffee.id, placeId: "g-sango", duration: 45 });
+    expect(tomorrow.coffees?.map((place) => [place.name, place.addable])).toEqual([["Sango Coffee", true], ["Bocca", true], ["Lot Sixty One", true]]);
+    // Once a day has gone by, it has neither.
+    const gone = nativeTripMode(kept, Temporal.Instant.from("2026-12-25T09:00:00Z"), { canTrack: true, photos: false }).days[0];
+    expect([gone.shortPlans, gone.coffees]).toEqual([undefined, undefined]);
+  });
+
   it("carries the day's forecast and the chance of rain during outdoor visits", () => {
     const { journey, amsterdam, coffee, museum } = fixture();
     // The museum's garden, say: a park. Rain is likely all morning.
