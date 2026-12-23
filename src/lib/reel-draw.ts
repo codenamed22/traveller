@@ -20,6 +20,8 @@ const { width: W, height: H } = reelSize;
 const globeY = H * 0.5;
 const credit = "Map: Natural Earth · Cities: GeoNames";
 
+// The outlines are Natural Earth's countries as India sees them (public/reel-world-*.json, from
+// scripts/build-reel-world.mjs), so India is drawn with its borders as Indian law prescribes.
 type Countries = Topology<{ countries: GeometryCollection; land: GeometryCollection }>;
 function layer(topology: Countries): Layer {
   return { land: feature(topology, topology.objects.land), borders: mesh(topology, topology.objects.countries, (a, b) => a !== b) };

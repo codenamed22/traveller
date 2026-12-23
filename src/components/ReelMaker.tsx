@@ -41,13 +41,12 @@ export function ReelMaker({ saved, canSave }: { saved: SavedReel | null; canSave
     let live = true;
     Promise.all([
       fetch("/reel-cities.json").then((response) => { if (!response.ok) throw new Error("cities"); return response.json() as Promise<CityRow[]>; }),
-      import("world-atlas/countries-110m.json"),
-      import("world-atlas/countries-50m.json"),
+      ...["coarse", "fine"].map((level) => fetch(`/reel-world-${level}.json`).then((response) => { if (!response.ok) throw new Error("world"); return response.json() as Promise<unknown>; })),
       ...[400, 500, 600].map((weight) => document.fonts?.load(`${weight} 40px "IBM Plex Sans"`)),
     ]).then(([rows, coarse, fine]) => {
       if (!live) return;
       setIndex(cityIndex(rows as CityRow[]));
-      setWorld(reelWorld((coarse as { default: unknown }).default, (fine as { default: unknown }).default));
+      setWorld(reelWorld(coarse, fine));
     }).catch(() => { if (live) setLoadFailed(true); });
     return () => { live = false; };
   }, []);
