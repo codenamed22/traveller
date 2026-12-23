@@ -659,11 +659,12 @@ body.trip-mode-open { overflow: hidden; }
 .reel-controls input[type="range"] { flex: 1; min-height: 0; padding: 0; border: 0; background: none; accent-color: var(--green); }
 .reel-clock { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .reel-credit { margin: 0; text-align: center; }
+.reel-save { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 36px; font-size: 14px; font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) {
   .reel-layout { grid-template-columns: minmax(0, 1fr); }
   .reel-preview { position: static; order: -1; align-items: center; }
   .reel-preview canvas { height: auto; width: min(100%, 340px); }
-  .reel-controls { width: min(100%, 340px); }
+  .reel-controls, .reel-save { width: min(100%, 340px); }
   .reel-legs { columns: 1; }
 }
 .trip-viewer h1.trip-title { margin: 0; }

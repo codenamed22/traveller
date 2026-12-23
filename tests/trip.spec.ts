@@ -2436,3 +2436,44 @@ test("makes a travel reel from a year of trips written one per line", async ({ p
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test("saves the travel reel as an MP4 video", async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/reel");
+  await page.getByLabel("Your trips, one per line").fill("Hyderabad to Mumbai flight and back");
+  await expect(page.getByRole("heading", { name: "2 legs" })).toBeVisible();
+  const duration = Number(await page.getByRole("slider", { name: "Time" }).getAttribute("max"));
+  const downloading = page.waitForEvent("download", { timeout: 170_000 });
+  await page.getByRole("button", { name: "Save video" }).click();
+  await expect(page.getByRole("status")).toContainText(/Making video… \d+%/);
+  await expect(page.getByRole("button", { name: "Play" })).toBeDisabled();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe(`${new Date().getFullYear()}-in-travel.mp4`);
+  const file = await readFile(await download.path());
+  expect(file.subarray(4, 8).toString("latin1")).toBe("ftyp");
+  // A real 1080×1920 video, 30 frames a second, as long as the reel.
+  const { ALL_FORMATS, BufferSource, Input } = await import("mediabunny");
+  const input = new Input({ source: new BufferSource(file), formats: ALL_FORMATS });
+  const track = await input.getPrimaryVideoTrack();
+  expect([track?.displayWidth, track?.displayHeight]).toEqual([1080, 1920]);
+  expect(["avc", "vp9"]).toContain(track?.codec);
+  const stats = await track!.computePacketStats();
+  expect(stats.packetCount).toBe(Math.ceil(duration * 30 - 1e-6));
+  expect(Math.abs(await input.computeDuration() - duration)).toBeLessThan(0.1);
+  await expect(page.getByRole("button", { name: "Save again" })).toBeVisible();
+  // Saving again hands over the same video without making it again; a change to the list makes a new one.
+  const again = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save again" }).click();
+  expect((await readFile(await (await again).path())).equals(file)).toBe(true);
+  await page.getByLabel("Your trips, one per line").fill("Hyderabad to Mumbai flight");
+  await expect(page.getByRole("button", { name: "Save video" })).toBeVisible();
+  await page.getByRole("button", { name: "Save video" }).click();
+  await expect(page.getByRole("status")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("button", { name: "Save video" })).toBeVisible();
+  await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
+  console.log(`reel video: ${track?.codec}, ${(file.length / 1e6).toFixed(1)} MB for ${duration.toFixed(1)} s`);
+  expect(errors).toEqual([]);
+});

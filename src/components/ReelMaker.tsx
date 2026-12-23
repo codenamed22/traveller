@@ -2,14 +2,18 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Compass, Pause, Play } from "lucide-react";
+import { Compass, Download, Pause, Play } from "lucide-react";
 import { drawFrame, reelWorld, type ReelWorld } from "@/lib/reel-draw";
 import { parseTravelList } from "@/lib/reel-parse";
 import { cityIndex, findCity, resolveLegs, type CityIndex, type CityRow } from "@/lib/reel-places";
 import { defaultReelTitle, type SavedReel } from "@/lib/reel-store";
-import { formatKm, frameAt, modeLabel, reelSize, reelTimeline } from "@/lib/reel-timeline";
+import { formatKm, frameAt, modeLabel, reelSize, reelTimeline, type ReelTimeline } from "@/lib/reel-timeline";
+import { makeReelVideo, VideoUnsupportedError } from "@/lib/reel-video";
+import { saveFile } from "@/lib/save-file";
 
 const example = "Hyderabad to Tokyo flight\nTokyo to Osaka train\nOsaka to Kyoto bus and back\nOsaka to Hyderabad flight";
+
+type Video = { state: "idle" } | { state: "making"; percent: number } | { state: "ready"; blob: Blob; timeline: ReelTimeline; filename: string };
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
@@ -35,6 +39,10 @@ export function ReelMaker({ saved, canSave }: { saved: SavedReel | null; canSave
   const canvas = useRef<HTMLCanvasElement>(null);
   const saving = useRef(false);
   const playedTo = useRef(0);
+  const [video, setVideo] = useState<Video>({ state: "idle" });
+  const [videoError, setVideoError] = useState("");
+  const making = useRef<AbortController | null>(null);
+  useEffect(() => () => making.current?.abort(), []);
 
   // The city list, the world's outlines and the font the captions use, once.
   useEffect(() => {
@@ -101,6 +109,30 @@ export function ReelMaker({ saved, canSave }: { saved: SavedReel | null; canSave
     setPlaying(true);
   };
 
+  // Made once for what the preview shows; saved again as it is until the list or title changes.
+  const saveVideo = async () => {
+    if (!world) return;
+    if (video.state === "ready" && video.timeline === timeline) { await saveFile(video.blob, "video/mp4", video.filename); return; }
+    const filename = `${title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "travel-reel"}.mp4`;
+    const controller = new AbortController();
+    making.current = controller;
+    setPlaying(false); setVideoError(""); setVideo({ state: "making", percent: 0 });
+    let blob: Blob;
+    try {
+      let shown = 0;
+      blob = await makeReelVideo(world, timeline, { signal: controller.signal, onProgress: (share) => {
+        const percent = Math.floor(share * 100);
+        if (percent !== shown) { shown = percent; setVideo({ state: "making", percent }); }
+      } });
+    } catch (cause) {
+      setVideo({ state: "idle" });
+      if (!controller.signal.aborted) setVideoError(cause instanceof VideoUnsupportedError ? "Video saving needs a newer browser." : "The video couldn't be made.");
+      return;
+    } finally { if (making.current === controller) making.current = null; }
+    setVideo({ state: "ready", blob, timeline, filename });
+    await saveFile(blob, "video/mp4", filename);
+  };
+
   return <main className="reel-page">
     <header className="shared-heading"><Link className="brand" href="/"><span className="brand-mark"><Compass size={23} /></span>traveller<span className="brand-dot">.</span></Link><Link className="text-button" href="/">Back to planner</Link></header>
     <h1>Travel reel</h1>
@@ -119,10 +151,16 @@ export function ReelMaker({ saved, canSave }: { saved: SavedReel | null; canSave
         {loadFailed ? <p className="notice error" role="alert">The map couldn&apos;t load. Reload the page to try again.</p>
           : <canvas ref={canvas} width={reelSize.width} height={reelSize.height} role="img" aria-label="Reel preview" className={world ? "" : "loading"} />}
         <div className="reel-controls">
-          <button className="button primary small" disabled={!world} onClick={play}>{playing ? <Pause size={15} /> : <Play size={15} />}{playing ? "Pause" : "Play"}</button>
+          <button className="button primary small" disabled={!world || video.state === "making"} onClick={play}>{playing ? <Pause size={15} /> : <Play size={15} />}{playing ? "Pause" : "Play"}</button>
           <input type="range" aria-label="Time" min={0} max={timeline.duration} step={0.01} value={shown} disabled={!world} onChange={(event) => { setPlaying(false); setTime(Number(event.target.value)); }} />
           <span className="reel-clock">{clock(shown)} / {clock(timeline.duration)}</span>
         </div>
+        <div className="reel-save">
+          {video.state === "making"
+            ? <><span role="status">Making video… {video.percent}%</span><button className="text-button" onClick={() => making.current?.abort()}>Cancel</button></>
+            : <button className="button secondary small" disabled={!world || !resolved.legs.length} onClick={() => void saveVideo()}><Download size={15} />{video.state === "ready" && video.timeline === timeline ? "Save again" : "Save video"}</button>}
+        </div>
+        {videoError && <p className="notice error" role="alert">{videoError}</p>}
         <p className="quiet reel-credit">Map: Natural Earth · Cities: GeoNames (CC BY 4.0)</p>
       </section>
     </div>
