@@ -14,6 +14,7 @@ const rows: CityRow[] = [
   ["Brugge", "Bruges", "BE", 51.21, 3.22, 118_509],
   ["Paris", "", "US", 33.66, -95.56, 24_782],
   ["Pushkar", "", "IN", 26.49, 74.55, 21_626],
+  ["Backnang", "", "DE", 48.95, 9.43, 37_253],
 ];
 const index = cityIndex([...rows].sort((a, b) => b[5] - a[5]));
 const find = (text: string) => { const found = findCity(index, text); return found && `${found.name} ${found.country}`; };
@@ -41,6 +42,14 @@ describe("finding a place", () => {
     expect(find("Pushkr")).toBe("Pushkar IN");
     expect(find("Atlantis")).toBeNull();
     expect(find("Xy")).toBeNull();
+  });
+
+  it("finds a small town only by its name, and never takes a word like 'back' for a place", () => {
+    expect(find("Backn")).toBeNull();
+    expect(find("Backnang")).toBe("Backnang DE");
+    expect(find("back")).toBeNull();
+    expect(find("Back")).toBeNull();
+    expect(find("home")).toBeNull();
   });
 
   it("leaves out a leg it can't place, and guesses the way of travel by distance", () => {

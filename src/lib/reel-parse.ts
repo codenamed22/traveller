@@ -25,8 +25,13 @@ function takeMode(clause: string): { mode: ReelMode | null; rest: string } {
   return { mode, rest: rest.replace(/\s+/g, " ").trim().replace(filler, "").trim() };
 }
 
+// Lists copied from a chat or notes app carry invisible characters (word joiners, zero-width spaces) around the
+// numbers; they go first, so "7.\u2060 back to Jaipur" still starts with "back".
+const invisible = /[\u00ad\u180e\u200b-\u200d\u2060-\u2064\ufeff]/g;
+
 function tidy(line: string) {
   return line
+    .replace(invisible, "")
     .replace(/^\s*\d+\s*(?:[.)\-:]\s*|\s+)/, "")
     .replace(/\([^)]*\)/g, " ")
     .replace(/\s*(?:→|->|–>|—>|⇒)\s*/g, " to ")
@@ -48,7 +53,7 @@ export function parseTravelList(text: string): { legs: ParsedLeg[]; notes: ReelN
     if (!content) return;
     const clauses = content.split(/\s+(?:and|then|&)\s+|\s*;\s*/i).map(takeMode);
     // A clause without a way of travel, other than a return, takes the line's first one: "Brussels to Ghent and Bruges train".
-    const lineMode = clauses.find((clause) => !/^back\b/i.test(clause.rest) && clause.mode)?.mode ?? null;
+    const lineMode = clauses.find((clause) => !/^(?:back|return)/i.test(clause.rest) && clause.mode)?.mode ?? null;
     let start: string | null = null;
     const before = legs.length;
     let unread = false;
@@ -58,7 +63,7 @@ export function parseTravelList(text: string): { legs: ParsedLeg[]; notes: ReelN
     };
     for (const [position, { mode, rest }] of clauses.entries()) {
       if (!rest) continue;
-      const back = /^back(?:\s+to\s+(.+))?$/i.exec(rest);
+      const back = /^(?:back|return(?:ed)?)(?:\s+home)?(?:\s+to\s+(.+))?$/i.exec(rest);
       if (back) {
         const target = back[1]?.trim() || start || lastStart;
         if (!here || !target) { unread = true; continue; }

@@ -32,6 +32,14 @@ describe("reading a year of travel", () => {
     expect(notes).toEqual([{ line: 6, text: "Line 6: couldn't read this line." }]);
   });
 
+  it("ignores the invisible characters a list copied from a chat carries", () => {
+    const { legs, notes } = parseTravelList(" 6.\u2060 \u2060\u2060Jaipur to Pushkar car\n 7.\u2060 \u2060\u2060back to Jaipur by car then Jaipur to Hyderabad flight\n8.\u00a0Hyderabad to Patna flight and back home");
+    expect(legs.map((leg) => `${leg.from} > ${leg.to} ${leg.mode}`)).toEqual([
+      "Jaipur > Pushkar CAR", "Pushkar > Jaipur CAR", "Jaipur > Hyderabad FLIGHT", "Hyderabad > Patna FLIGHT", "Patna > Hyderabad FLIGHT",
+    ]);
+    expect(notes).toEqual([]);
+  });
+
   it("can't go back or on from nowhere", () => {
     expect(parseTravelList("back\nand Rome").notes.map((note) => note.text)).toEqual(["Line 1: couldn't read this line.", "Line 2: couldn't read this line."]);
   });

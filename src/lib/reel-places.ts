@@ -2,8 +2,9 @@ import { meters } from "./nearby";
 import type { ParsedLeg, ReelMode, ReelNote } from "./reel-parse";
 
 // Finding the places a travel list names in the reel's city list (public/reel-cities.json, from GeoNames): by name or
-// another name for it ("Bangalore"), by the start of a name ("Hyd"), then by a near spelling ("Brusells"). Each step
-// picks the city with the most people; "Hyderabad, Pakistan" or "Hyderabad, PK" narrows it to a country.
+// another name for it ("Bangalore"), by the start of a big city's name ("Hyd"), then by a near spelling ("Brusells").
+// Each step picks the city with the most people; "Hyderabad, Pakistan" or "Hyderabad, PK" narrows it to a country.
+// Words a list uses between places ("back", "home") are never places, though towns start with them (Backnang).
 export type CityRow = [name: string, alternates: string, country: string, lat: number, lng: number, population: number];
 export type ReelPlace = { id: number; name: string; country: string; lat: number; lng: number };
 export type ReelLeg = { line: number; from: ReelPlace; to: ReelPlace; mode: ReelMode; km: number; guessed?: true };
@@ -12,6 +13,10 @@ type Key = { key: string; label: string };
 export type CityIndex = { rows: CityRow[]; keys: Key[][]; exact: Map<string, { row: number; label: string }[]>; countries: Map<string, string> };
 
 export const plain = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+const notPlaces = new Set(["back", "home", "return", "returned", "and", "then", "to", "from", "via", "by"]);
+// Only a city this big is found from the start of its name; a smaller one needs its name, or a near spelling of it.
+const prefixPopulation = 100_000;
 
 const countryAliases: Record<string, string> = { usa: "US", "u s a": "US", "u s": "US", america: "US", uk: "GB", "u k": "GB", britain: "GB", "great britain": "GB", england: "GB", scotland: "GB", wales: "GB", holland: "NL", uae: "AE" };
 
@@ -67,12 +72,13 @@ export function findCity(index: CityIndex, text: string): ReelPlace | null {
   const query = plain(namePart);
   const countryText = plain(rest.join(" "));
   const country = countryText ? index.countries.get(countryText) : undefined;
-  if (!query || (countryText && !country)) return null;
+  if (!query || notPlaces.has(query) || (countryText && !country)) return null;
   const allowed = (row: number) => !country || index.rows[row][2] === country;
   const found = index.exact.get(query)?.find((entry) => allowed(entry.row));
   if (found) return place(index, found.row, found.label);
   if (query.length >= 3) {
     for (let row = 0; row < index.rows.length; row += 1) {
+      if (index.rows[row][5] < prefixPopulation) break;
       if (allowed(row) && index.keys[row].some((entry) => entry.key.startsWith(query))) return place(index, row);
     }
   }
