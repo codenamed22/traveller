@@ -640,6 +640,32 @@ body.trip-mode-open { overflow: hidden; }
 .shared-list a { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); text-decoration: none; }
 .shared-list a:hover { border-color: var(--green); }
 .shared-list span { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+
+/* Travel reel */
+.reel-page { max-width: 1180px; margin: 0 auto; padding: 28px 20px 60px; }
+.reel-page h1 { font-size: 27px; font-weight: 500; margin: 18px 0 16px; }
+.reel-layout { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 28px; align-items: start; }
+.reel-editor { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.reel-editor textarea { min-height: 260px; }
+.reel-editor h2 { font-size: 15px; font-weight: 500; margin: 6px 0 0; }
+.reel-notes { margin: 0; padding: 10px 13px 10px 30px; border: 1px solid #e9dfc5; background: #fff9e9; border-radius: 5px; color: #956820; font-size: 12px; line-height: 1.6; }
+.reel-legs { margin: 0; padding-left: 26px; font-size: 13px; columns: 2; column-gap: 30px; }
+.reel-legs li { break-inside: avoid; padding: 3px 0; }
+.reel-legs li span { display: block; color: var(--muted); font-size: 12px; }
+.reel-preview { position: sticky; top: 20px; display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.reel-preview canvas { display: block; height: min(72vh, 760px); width: auto; aspect-ratio: 9 / 16; border: 1px solid var(--line); border-radius: 14px; background: var(--ground); box-shadow: 0 10px 30px rgba(39, 51, 48, .08); }
+.reel-preview canvas.loading { opacity: .4; }
+.reel-controls { display: flex; align-items: center; gap: 10px; }
+.reel-controls input[type="range"] { flex: 1; min-height: 0; padding: 0; border: 0; background: none; accent-color: var(--green); }
+.reel-clock { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.reel-credit { margin: 0; text-align: center; }
+@media (max-width: 760px) {
+  .reel-layout { grid-template-columns: minmax(0, 1fr); }
+  .reel-preview { position: static; order: -1; align-items: center; }
+  .reel-preview canvas { height: auto; width: min(100%, 340px); }
+  .reel-controls { width: min(100%, 340px); }
+  .reel-legs { columns: 1; }
+}
 .trip-viewer h1.trip-title { margin: 0; }
 .view-only { color: var(--green); font-weight: 600; }
 .share-link { display: flex; gap: 8px; align-items: center; }

@@ -82,6 +82,8 @@ A whole multi-city journey and its per-city itinerary snapshots occupy one JSONB
 
 Migration `0001` adds the `shared` flag to trips for read-only sharing. Run `npm run db:migrate` before deploying this version: until it is applied, saved trips fail to load.
 
+Migration `0004` adds the `reels` table, one row per owner, for the travel reel's title and list. Run `npm run db:migrate` before deploying this version: until it is applied, the reel page opens empty and can't save.
+
 ## Planning Behavior
 
 **Plan my days** opens an editable popup for the active city. Opening it does not call Google or Gemini. Change daily hours, default transport, transit preferences, a standalone walking-leg limit, daily stop capacity, and hotel return. Each visit also has editable duration, day assignment, transport override, and optional status. Fixed bookings keep their day/time and remain required. Preferences can be applied to an incomplete hotel draft without buying routes.
@@ -199,6 +201,14 @@ From the first day of a trip the owner can keep a note for each day and mark fav
 - The iPhone app's trip mode has the heart and the day note too, kept on the phone without a connection and sent like Done.
 - In the iPhone app the recap has **Photos**, which opens the trip's memories: the photos taken at each visit, suggested from the phone's library and kept there, and an album of them. The site never sees the photos. The app keeps each trip for 60 days after it ends for this, and the copy the page sends says how far each day was walked and ridden.
 - From memories the app makes posts of the trip (a carousel, a story for each day, a route card for each city) and can ask the agent for captions: **Suggest captions** sends the trip in words (title, cities, month, each day's places visited, favourites, note and distance on foot; never photos) through the page to `POST /api/captions`, owner only, after its own consent screen (kept in the browser, apart from the assistant's). Each request uses 1 unit of the daily allowance. The agent is told to leave out people's names, addresses and booking references.
+
+### Travel Reel
+
+**Reel** in the header opens `/reel`: a year's trips, typed or pasted one per line, played as a globe with each leg drawn in turn, as a 1080×1920 frame for Reels and Stories.
+- Lines are read as written: "Hyd to Tokyo flight", "Osaka to Kyoto bus and back", "back to Jaipur and Jaipur to Hyderabad flight", "Brussels to Ghent and Bruges train and back". A return goes the way it came; a line with no way of travel is shown as a flight past 600 km, otherwise a train, with a note. Leading numbers and anything in brackets are ignored.
+- Places come from `public/reel-cities.json`: GeoNames cities of 15,000 people or more (CC BY 4.0), with English names such as Bangalore, Ghent and Madras. The biggest city of a name wins; "Hyderabad, Pakistan" picks another. The start of a name ("Hyd") and near spellings ("Brusells") are found too. Rebuild the file with `node scripts/build-reel-cities.mjs`.
+- The globe is drawn on a canvas from Natural Earth outlines (`world-atlas`, through `d3-geo`): no map tiles and no Google data, whose terms don't allow it on another map or in a saved video. Flights are green arcs; trains are amber lines; bus, car and boat are dashed. Each leg takes about 1 to 2.5 seconds, a return or a repeated route six tenths of that, and the legs together are fitted to about 52 seconds, between a title card and an end card with the totals.
+- The title and list are saved with the account (`PUT /api/reel`, owner only, with a revision like trips), so the phone app and the laptop show the same list.
 
 ### Trip Assistant
 

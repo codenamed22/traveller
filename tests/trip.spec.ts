@@ -1,7 +1,8 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { newStop, newTrip, persistedPlan, tripDate, type Trip, type PlanResult } from "../src/lib/trip";
 import { liveRouteKey, newDayProgress, recoveryContext, recoveryMinute, remainingIds, type RecoveryRequest, type RecoveryResult } from "../src/lib/day-recovery";
+import { yearOfTravel } from "../src/lib/reel.fixture";
 
 test("edit bookings, preserve calendar dates, and export a draft", async ({ page }, testInfo) => {
   const errors: string[] = [];
@@ -2395,5 +2396,43 @@ test("the recap sets planned times against done ones and keeps the day's note an
     await expect(page.locator(".trip-timeline .favourite-icon")).toHaveCount(1);
     await expect(page.locator(".trip-timeline").getByLabel("Day note")).toHaveValue("Rain all morning, sun by the canal");
   }
+  expect(errors).toEqual([]);
+});
+
+test("makes a travel reel from a year of trips written one per line", async ({ page }, testInfo) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/");
+  await page.getByRole("link", { name: /reel/i }).click();
+  await expect(page.getByRole("heading", { name: "Travel reel" })).toBeVisible();
+  await expect(page.getByLabel("Title")).toHaveValue(`${new Date().getFullYear()} in travel`);
+  await page.getByLabel("Your trips, one per line").fill(yearOfTravel);
+  await expect(page.getByRole("heading", { name: "35 legs" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Lines to check" })).toHaveText("Line 4: no way of travel given, so it's shown as a flight.");
+  await expect(page.locator(".reel-legs li").first()).toContainText("Hyderabad → TokyoFlight · ");
+  await expect(page.locator(".reel-legs li").nth(31)).toContainText("Ghent → BrugesTrain · ");
+  const duration = Number(await page.getByRole("slider", { name: "Time" }).getAttribute("max"));
+  expect(duration).toBeGreaterThan(45);
+  expect(duration).toBeLessThan(62);
+  // The preview draws the globe and plays; each moment shows the same frame every time.
+  const painted = () => page.locator("canvas").evaluate((canvas: HTMLCanvasElement) => {
+    const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+    let coloured = 0;
+    for (let index = 0; index < data.length; index += 4 * 97) if (Math.abs(data[index] - 0xf7) + Math.abs(data[index + 1] - 0xf8) + Math.abs(data[index + 2] - 0xf5) > 30) coloured += 1;
+    return coloured;
+  });
+  await expect.poll(painted).toBeGreaterThan(1000);
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Pause" }).click();
+  expect(Number(await page.getByRole("slider", { name: "Time" }).inputValue())).toBeGreaterThan(0.2);
+  for (const [name, share] of [["title", 0.01], ["first-flight", 0.06], ["japan", 0.11], ["belgium", 0.89], ["end", 0.99]] as const) {
+    await page.getByRole("slider", { name: "Time" }).fill((duration * share).toFixed(2));
+    const image = await page.locator("canvas").evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL("image/png"));
+    await writeFile(testInfo.outputPath(`reel-${name}.png`), Buffer.from(image.split(",")[1], "base64"));
+  }
+  await page.screenshot({ path: testInfo.outputPath("reel.png"), fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(errors).toEqual([]);
 });

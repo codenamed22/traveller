@@ -50,3 +50,12 @@ export const assistantMemory = pgTable("assistant_memory", {
   notes: text("notes").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [primaryKey({ columns: [table.owner, table.scope] })]);
+
+// The travel reel: its title and the traveller's list of the year's trips, one per line, as they wrote it.
+export const reels = pgTable("reels", {
+  owner: text("owner").primaryKey(),
+  title: text("title").notNull(),
+  text: text("text").notNull(),
+  revision: integer("revision").notNull().default(1),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

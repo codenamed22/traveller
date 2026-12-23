@@ -5,7 +5,7 @@ import Link from "next/link";
 import { signIn, signOut } from "next-auth/react";
 import { ZodError } from "zod";
 import { Temporal } from "@js-temporal/polyfill";
-import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, Check, ChevronDown, Compass, Copy, Download, Eye, FileInput, Navigation, FolderOpen, Hotel, List, LoaderCircle, LockKeyhole, Map, MapPin, MapPinOff, Plus, Route, Save, Search, Settings2, ShieldCheck, Star, TicketPercent, Trash2, UserRound, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, Check, ChevronDown, Clapperboard, Compass, Copy, Download, Eye, FileInput, Navigation, FolderOpen, Hotel, List, LoaderCircle, LockKeyhole, Map, MapPin, MapPinOff, Plus, Route, Save, Search, Settings2, ShieldCheck, Star, TicketPercent, Trash2, UserRound, X } from "lucide-react";
 import { Dialog } from "./Dialog";
 import { ImportReview } from "./ImportReview";
 import { TripMap } from "./TripMap";
@@ -808,7 +808,7 @@ export function TripPlanner({ initialTrip, initialSaved, initialList, config }: 
         const list: SavedTrip[] = (await requestJson("/api/trips", undefined, "GET")).trips;
         setShared((current) => ({ ...current, ...Object.fromEntries(list.map((entry) => [entry.data.id, Boolean(entry.shared)])) }));
         setSavedTrips(list);
-      })}><FolderOpen size={17} /><span>My trips</span></button><button className="nav-button new-trip-trigger" aria-label="New trip" title="New trip" disabled={Boolean(busy)} onClick={() => setSetup("new")}><Plus size={17} /><span>New trip</span></button>{config.email && <Link className="nav-button" href="/shared" title="Trips shared for viewing"><Eye size={17} /><span>Shared</span></Link>}</nav>
+      })}><FolderOpen size={17} /><span>My trips</span></button><button className="nav-button new-trip-trigger" aria-label="New trip" title="New trip" disabled={Boolean(busy)} onClick={() => setSetup("new")}><Plus size={17} /><span>New trip</span></button>{config.email && <Link className="nav-button" href="/shared" title="Trips shared for viewing"><Eye size={17} /><span>Shared</span></Link>}<Link className="nav-button" href="/reel" title="Travel reel"><Clapperboard size={17} /><span>Reel</span></Link></nav>
       <div className="header-actions"><button className="icon-button" title="Connections and settings" aria-label="Connections and settings" onClick={() => setSettingsOpen(true)}><Settings2 size={18} /></button><span className="header-divider" />{config.email ? <button className="account-button" title={config.email} onClick={() => void signOut()}><span className="avatar">{config.email[0].toUpperCase()}</span><span>Sign out</span></button> : <button className="button secondary small" onClick={() => config.auth ? void signIn("google") : setSettingsOpen(true)}><UserRound size={15} />Sign in</button>}</div>
     </header>
 
